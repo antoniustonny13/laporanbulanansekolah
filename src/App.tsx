@@ -29,6 +29,7 @@ import {
   type SheetSyncConfig,
   type SyncLogEntry,
   canEditSection,
+  canViewSheetConnectionGuide,
   createEmptyReport,
   formatPeriodeLabel,
 } from './types/report';
@@ -725,6 +726,7 @@ export default function App() {
         open={sheetSettingsOpen}
         config={sheetConfig}
         canConfigure={canConfigureSheet}
+        showConnectionGuide={canViewSheetConnectionGuide(currentRole)}
         onSaved={(next) => {
           setSheetConfig(next);
           showToast('Konfigurasi koneksi Google Sheets berhasil disimpan.');

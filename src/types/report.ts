@@ -338,3 +338,7 @@ export function canEditSection(role: UserRole, section: NavSection): boolean {
   }
   return false;
 }
+
+export function canViewSheetConnectionGuide(role: UserRole): boolean {
+  return role === 'admin_dinas';
+}

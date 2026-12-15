@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { X, Copy, Check, FileSpreadsheet, AlertCircle } from 'lucide-react';
 import { type SheetSyncConfig } from '../types/report';
-import { APPS_SCRIPT_TEMPLATE, saveSheetConfig } from '../services/apiClient';
+import { buildAppsScriptTemplate, saveSheetConfig } from '../services/apiClient';
 
 interface SheetSyncModalProps {
   open: boolean;
   config: SheetSyncConfig;
   canConfigure: boolean;
+  showConnectionGuide?: boolean;
   onSaved: (next: SheetSyncConfig) => void;
   onClose: () => void;
 }
@@ -15,6 +16,7 @@ export function SheetSyncModal({
   open,
   config,
   canConfigure,
+  showConnectionGuide = false,
   onSaved,
   onClose,
 }: SheetSyncModalProps) {
@@ -31,15 +33,18 @@ export function SheetSyncModal({
       setTitle(config.spreadsheetTitle || 'Database Laporan Bulanan Satuan Pendidikan');
       setSheetUrl(config.spreadsheetUrl || '');
       setWebAppUrl(config.webAppUrl || '');
+      setShowScript(false);
       setError(null);
     }
   }, [open, config]);
 
   if (!open) return null;
 
+  const scriptCode = buildAppsScriptTemplate(sheetUrl);
+
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE);
+      await navigator.clipboard.writeText(scriptCode);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
     } catch {
@@ -150,41 +155,43 @@ export function SheetSyncModal({
             </div>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-bold text-slate-900">
-                Panduan Koneksi Google Sheets (3 Langkah Singkat)
-              </h3>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowScript((v) => !v)}
-                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer"
-                >
-                  {showScript ? 'Sembunyikan Kode' : 'Lihat Kode Script'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Kode Disalin' : 'Salin Kode Apps Script'}
-                </button>
+          {showConnectionGuide && (
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-900">
+                  Panduan Koneksi Google Sheets (3 Langkah Singkat)
+                </h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowScript((v) => !v)}
+                    className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer"
+                  >
+                    {showScript ? 'Sembunyikan Kode' : 'Lihat Kode Script'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Kode Disalin' : 'Salin Kode Apps Script'}
+                  </button>
+                </div>
               </div>
-            </div>
-            <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1">
-              <li>Buka Google Spreadsheet sekolah Anda, lalu pilih menu <strong>Ekstensi → Apps Script</strong>.</li>
-              <li>Salin dan tempel kode Apps Script SIMLAPOR, lalu klik <strong>Terapkan (Deploy) → Deployment Baru → Aplikasi Web</strong> (Akses: <em>Siapa saja / Anyone</em>).</li>
-              <li>Tempelkan URL Web App (<span className="font-mono">https://script.google.com/macros/s/.../exec</span>) di kolom atas dan simpan.</li>
-            </ol>
+              <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1">
+                <li>Buka Google Spreadsheet sekolah Anda, lalu pilih menu <strong>Ekstensi → Apps Script</strong>.</li>
+                <li>Salin dan tempel seluruh kode Apps Script SIMLAPOR, pilih fungsi <span className="font-mono font-semibold text-slate-800">setupSheets</span> lalu klik <strong>Jalankan (Run)</strong> sekali untuk otorisasi dan membuat seluruh tab otomatis.</li>
+                <li>Klik <strong>Terapkan (Deploy) → Deployment Baru → Aplikasi Web</strong> (Jalankan sebagai: <em>Saya</em>, Akses: <em>Siapa saja / Anyone</em>), lalu tempelkan URL Web App (<span className="font-mono">https://script.google.com/macros/s/.../exec</span>) di kolom atas dan simpan.</li>
+              </ol>
 
-            {showScript && (
-              <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-[11px] font-mono overflow-x-auto max-h-56">
-                {APPS_SCRIPT_TEMPLATE}
-              </pre>
-            )}
-          </div>
+              {showScript && (
+                <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-[11px] font-mono overflow-x-auto max-h-56">
+                  {scriptCode}
+                </pre>
+              )}
+            </div>
+          )}
 
           <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-3">
             <button
