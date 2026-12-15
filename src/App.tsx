@@ -62,6 +62,8 @@ import {
 import { OperatorAuthScreen } from './components/OperatorAuthScreen';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { SheetSyncModal } from './components/SheetSyncModal';
+import { SheetProgressModal, useSheetSyncProgress } from './components/SheetProgressModal';
+import { buildSyncBreakdownFromReport } from './utils/sheetSyncProgress';
 import { AdminFilterBar } from './components/AdminFilterBar';
 import { DashboardView } from './components/DashboardView';
 import { IdentitasSekolahView } from './components/IdentitasSekolahView';
@@ -138,6 +140,7 @@ export default function App() {
   // Modals
   const [sheetSettingsOpen, setSheetSettingsOpen] = useState(false);
   const [pushConfirmOpen, setPushConfirmOpen] = useState(false);
+  const sheetProgress = useSheetSyncProgress();
 
   // Admin: Add New School / Pick School for Data Entry modals
   const [newSchoolModalOpen, setNewSchoolModalOpen] = useState(false);
@@ -424,6 +427,12 @@ export default function App() {
     }
     setIsSyncingSheet(true);
     setWorkspaceError(null);
+    const targetLabel =
+      scopeMode === 'aggregate'
+        ? `Semua Sekolah · Periode ${formatPeriodeLabel(periode)}`
+        : `${report.identitas.namaSekolah || activeSchoolId || 'Sekolah'} · Periode ${formatPeriodeLabel(periode)}`;
+    sheetProgress.start('pull', targetLabel);
+
     try {
       const bundle = await pullFromGoogleSheet(
         periode,
@@ -440,19 +449,23 @@ export default function App() {
         setFilteredSchools(bundle.filteredSchools || []);
       }
       setHasUnsavedChanges(false);
-      if (scopeMode === 'aggregate') {
-        const count = bundle.pulledCount ?? bundle.schools?.length ?? 0;
-        showToast(
-          `Berhasil menarik data ${count} sekolah (${formatPeriodeLabel(periode)}) dari Google Sheets.`
-        );
-      } else {
-        showToast(`Berhasil menarik data ${formatPeriodeLabel(periode)} dari Google Sheets.`);
-      }
+
+      const summary =
+        bundle.syncSummary ||
+        buildSyncBreakdownFromReport('pull', bundle.report, {
+          spreadsheetTitle: bundle.sheetConfig.spreadsheetTitle,
+          pulledSchoolsCount: bundle.pulledCount,
+          schoolId: bundle.activeSchoolId,
+        });
+      sheetProgress.complete(summary);
     } catch (err: any) {
       if (err instanceof SessionExpiredError) {
+        sheetProgress.close();
         handleSessionExpired(err.message);
       } else {
-        setWorkspaceError(err?.message || 'Gagal menarik data dari Google Sheets.');
+        const msg = err?.message || 'Gagal menarik data dari Google Sheets.';
+        sheetProgress.fail(msg);
+        setWorkspaceError(msg);
       }
     } finally {
       setIsSyncingSheet(false);
@@ -472,26 +485,38 @@ export default function App() {
   };
 
   const handleConfirmPushToSheet = async () => {
+    setPushConfirmOpen(false);
     setIsSyncingSheet(true);
     setWorkspaceError(null);
+    sheetProgress.start(
+      'push',
+      `${report.identitas.namaSekolah || activeSchoolId || 'Sekolah'} · Periode ${formatPeriodeLabel(periode)}`
+    );
     try {
       if (hasUnsavedChanges) {
         const ok = await handleSaveReport();
         if (!ok) {
-          setPushConfirmOpen(false);
+          sheetProgress.fail('Gagal menyimpan perubahan lokal sebelum mengirim ke Google Sheets.');
           return;
         }
       }
       const res = await pushToGoogleSheet(periode, activeSchoolId || undefined);
       setSyncLogs(res.syncLogs);
-      setPushConfirmOpen(false);
-      showToast(`Data ${formatPeriodeLabel(periode)} berhasil dikirim ke Google Sheets.`);
+      const summary =
+        res.syncSummary ||
+        buildSyncBreakdownFromReport('push', report, {
+          spreadsheetTitle: sheetConfig.spreadsheetTitle,
+          schoolId: activeSchoolId || report.schoolId,
+        });
+      sheetProgress.complete(summary);
     } catch (err: any) {
-      setPushConfirmOpen(false);
       if (err instanceof SessionExpiredError) {
+        sheetProgress.close();
         handleSessionExpired(err.message);
       } else {
-        setWorkspaceError(err?.message || 'Gagal mengirim data ke Google Sheets.');
+        const msg = err?.message || 'Gagal mengirim data ke Google Sheets.';
+        sheetProgress.fail(msg);
+        setWorkspaceError(msg);
       }
     } finally {
       setIsSyncingSheet(false);
@@ -1078,6 +1103,23 @@ export default function App() {
           showToast('Konfigurasi koneksi Google Sheets berhasil disimpan.');
         }}
         onClose={() => setSheetSettingsOpen(false)}
+      />
+
+      {/* Live Pull / Push Progress & Summary Popup */}
+      <SheetProgressModal
+        state={sheetProgress.state}
+        onConfirmClose={() => {
+          const wasSuccess = sheetProgress.state.phase === 'success';
+          const wasPush = sheetProgress.state.mode === 'push';
+          sheetProgress.close();
+          if (wasSuccess) {
+            showToast(
+              wasPush
+                ? `Data ${formatPeriodeLabel(periode)} berhasil dikirim ke Google Sheets.`
+                : `Data ${formatPeriodeLabel(periode)} berhasil ditarik dari Google Sheets.`
+            );
+          }
+        }}
       />
 
       {/* Change Own Password Modal for non-admin school roles */}

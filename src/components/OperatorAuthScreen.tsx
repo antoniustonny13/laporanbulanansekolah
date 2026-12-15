@@ -9,9 +9,20 @@ import {
   Lock,
   UserPlus,
   AlertCircle,
+  DownloadCloud,
+  ArrowLeft,
+  CheckCircle2,
+  Building2,
 } from 'lucide-react';
-import { type OperatorAccount } from '../types/report';
-import { loginOperator, setupFirstAdmin } from '../services/apiClient';
+import { BULAN_ID, type OperatorAccount, formatPeriodeLabel } from '../types/report';
+import {
+  RegistrationRequiredError,
+  loginOperator,
+  registerAndPullSchool,
+  setupFirstAdmin,
+} from '../services/apiClient';
+import { suggestSchoolIdFromNpsn } from '../utils/sheetSyncProgress';
+import { SheetProgressModal, useSheetSyncProgress } from './SheetProgressModal';
 
 interface OperatorAuthScreenProps {
   needsSetup: boolean;
@@ -20,16 +31,37 @@ interface OperatorAuthScreenProps {
   onAuthenticated: (user: OperatorAccount) => void;
 }
 
+function getCurrentPeriode(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
 export function OperatorAuthScreen({
   needsSetup,
   schoolName,
   notice,
   onAuthenticated,
 }: OperatorAuthScreenProps) {
+  // Active card mode when !needsSetup: 'login' | 'register'
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+
   // Login state
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [needsRegHint, setNeedsRegHint] = useState(false);
+  const [loginSuccessNotice, setLoginSuccessNotice] = useState<string | null>(null);
+
+  // School Registration + Pull state
+  const [regNpsn, setRegNpsn] = useState('');
+  const [regSchoolId, setRegSchoolId] = useState('');
+  const [regSchoolIdTouched, setRegSchoolIdTouched] = useState(false);
+  const [regUsername, setRegUsername] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regPeriode, setRegPeriode] = useState<string>(getCurrentPeriode());
 
   // First-run Admin Setup state
   const [setupUsername, setSetupUsername] = useState('admin');
@@ -43,17 +75,105 @@ export function OperatorAuthScreen({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const regProgress = useSheetSyncProgress();
+
+  const [regYear, regMonth] = regPeriode.split('-');
+  const currentYear = new Date().getFullYear();
+  const yearOptions = [currentYear - 1, currentYear, currentYear + 1];
+
+  const openRegistrationView = () => {
+    setError(null);
+    setNeedsRegHint(false);
+    setLoginSuccessNotice(null);
+    if (identifier && !regUsername) {
+      setRegUsername(identifier);
+    }
+    setAuthMode('register');
+  };
+
+  const backToLoginView = (successMsg?: string, prefillUsername?: string) => {
+    setError(null);
+    setNeedsRegHint(false);
+    setAuthMode('login');
+    if (prefillUsername) {
+      setIdentifier(prefillUsername);
+      setPassword('');
+    }
+    if (successMsg) {
+      setLoginSuccessNotice(successMsg);
+    }
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNeedsRegHint(false);
+    setLoginSuccessNotice(null);
     setIsSubmitting(true);
     try {
       const res = await loginOperator(identifier, password);
       onAuthenticated(res.user);
     } catch (err: any) {
-      setError(err?.message || 'Gagal masuk. Periksa kembali username dan kata sandi.');
+      if (err instanceof RegistrationRequiredError) {
+        setNeedsRegHint(true);
+        setError(err.message);
+      } else {
+        setError(err?.message || 'Gagal masuk. Periksa kembali username dan kata sandi.');
+      }
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRegisterPullSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const cleanNpsn = regNpsn.trim();
+    const cleanSchoolId = regSchoolId.trim();
+    const cleanUser = regUsername.trim();
+    if (!cleanNpsn || !cleanSchoolId || !cleanUser || !regPassword) {
+      setError('NPSN Sekolah, ID Sekolah, Username, dan Kata Sandi wajib diisi lengkap.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    regProgress.start(
+      'register_pull',
+      `ID: ${cleanSchoolId} · NPSN: ${cleanNpsn} · Periode ${formatPeriodeLabel(regPeriode)}`
+    );
+
+    try {
+      const res = await registerAndPullSchool({
+        npsn: cleanNpsn,
+        schoolId: cleanSchoolId,
+        username: cleanUser,
+        password: regPassword,
+        periode: regPeriode,
+      });
+      regProgress.complete(
+        res.syncSummary,
+        `Registrasi ${res.schoolName} (${res.schoolId}) selesai dan seluruh data periode ${formatPeriodeLabel(res.periode)} berhasil ditarik 100%. Klik tombol di bawah untuk kembali ke halaman login.`
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Gagal menarik data sekolah dari Google Sheet.';
+      regProgress.fail(msg);
+      setError(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCloseProgressModal = () => {
+    const wasSuccess = regProgress.state.phase === 'success';
+    const pulledSchoolName = regProgress.state.breakdown?.schoolName;
+    const pulledUser = regUsername.trim();
+    regProgress.close();
+    if (wasSuccess) {
+      setRegPassword('');
+      backToLoginView(
+        `Registrasi ${pulledSchoolName || 'sekolah'} & penarikan data dari Google Sheet berhasil. Silakan masuk menggunakan username dan kata sandi Anda.`,
+        pulledUser
+      );
     }
   };
 
@@ -119,8 +239,8 @@ export function OperatorAuthScreen({
             </h1>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               Kelola Identitas Sekolah, Keadaan Siswa, Guru, Tendik, Sarana Prasarana, dan Surat
-              Pengantar secara terpusat. Masuk menggunakan akun operator yang dikelola Admin, lalu
-              tarik atau kirim data ke Google Sheets kapan saja.
+              Pengantar secara terpusat. Lakukan registrasi sekolah untuk menarik data awal dari
+              Google Sheets menggunakan NPSN, ID Sekolah, Username, dan Kata Sandi dari Admin.
             </p>
 
             <div className="pt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 border-t border-slate-200">
@@ -296,6 +416,190 @@ export function OperatorAuthScreen({
                   {isSubmitting ? 'Menyiapkan Akun Admin...' : 'Aktifkan Akun Admin & Masuk'}
                 </button>
               </form>
+            ) : authMode === 'register' ? (
+              <form
+                onSubmit={handleRegisterPullSubmit}
+                className="bg-white border border-slate-200 rounded-xl p-7 space-y-5"
+                data-testid="school-registration-form"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                      <Building2 className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-900">
+                        Registrasi Sekolah &amp; Tarik Data
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        Masukkan NPSN, ID Sekolah, Username, dan Kata Sandi yang telah didaftarkan
+                        oleh Admin, lalu tarik data awal dari Google Sheet.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                  >
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="reg-npsn"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      NPSN Sekolah *
+                    </label>
+                    <input
+                      id="reg-npsn"
+                      required
+                      type="text"
+                      value={regNpsn}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRegNpsn(val);
+                        if (!regSchoolIdTouched) {
+                          setRegSchoolId(suggestSchoolIdFromNpsn(val));
+                        }
+                      }}
+                      placeholder="Contoh: 60301780"
+                      className={`${inputClass} font-mono`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-school-id"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      ID Sekolah (dari Admin) *
+                    </label>
+                    <input
+                      id="reg-school-id"
+                      required
+                      type="text"
+                      value={regSchoolId}
+                      onChange={(e) => {
+                        setRegSchoolId(e.target.value);
+                        setRegSchoolIdTouched(true);
+                      }}
+                      placeholder="Contoh: sch-60301780"
+                      className={`${inputClass} font-mono`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-username"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Username (dari Admin) *
+                    </label>
+                    <input
+                      id="reg-username"
+                      required
+                      autoComplete="username"
+                      type="text"
+                      value={regUsername}
+                      onChange={(e) => setRegUsername(e.target.value)}
+                      placeholder="Contoh: 60301780"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-password"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Kata Sandi (dari Admin) *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="reg-password"
+                        required
+                        autoComplete="current-password"
+                        type={showRegPassword ? 'text' : 'password'}
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="Masukkan kata sandi"
+                        className={`${inputClass} pr-10`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPassword((v) => !v)}
+                        aria-label={showRegPassword ? 'Sembunyikan sandi' : 'Tampilkan sandi'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        {showRegPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Periode Laporan yang Akan Ditarik
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <select
+                        aria-label="Bulan periode registrasi"
+                        value={regMonth}
+                        onChange={(e) => setRegPeriode(`${regYear}-${e.target.value}`)}
+                        className={inputClass}
+                      >
+                        {BULAN_ID.map((b, idx) => (
+                          <option key={b} value={String(idx + 1).padStart(2, '0')}>
+                            {b}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="Tahun periode registrasi"
+                        value={regYear}
+                        onChange={(e) => setRegPeriode(`${e.target.value}-${regMonth}`)}
+                        className={`${inputClass} font-mono`}
+                      >
+                        {yearOptions.map((y) => (
+                          <option key={y} value={String(y)}>
+                            {y}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <DownloadCloud className="w-4 h-4" />
+                    <span>
+                      {isSubmitting
+                        ? 'Menarik Data dari Google Sheet...'
+                        : 'Tarik Data dari Google Sheet'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => backToLoginView()}
+                    className="w-full py-2 px-4 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Kembali ke Halaman Login</span>
+                  </button>
+                </div>
+              </form>
             ) : (
               <form
                 onSubmit={handleLoginSubmit}
@@ -314,13 +618,35 @@ export function OperatorAuthScreen({
                   </div>
                 </div>
 
+                {loginSuccessNotice && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2.5 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>{loginSuccessNotice}</span>
+                  </div>
+                )}
+
                 {(error || notice) && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                    className="flex flex-col gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
                   >
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    <span>{error || notice}</span>
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      <span>{error || notice}</span>
+                    </div>
+                    {needsRegHint && (
+                      <button
+                        type="button"
+                        onClick={openRegistrationView}
+                        className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md cursor-pointer"
+                      >
+                        <DownloadCloud className="w-3.5 h-3.5" />
+                        Registrasi Sekolah Sekarang
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -370,20 +696,31 @@ export function OperatorAuthScreen({
                   </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
-                >
-                  {isSubmitting ? 'Memverifikasi Akun...' : 'Masuk ke Ruang Kerja'}
-                </button>
+                <div className="space-y-2.5">
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {isSubmitting ? 'Memverifikasi Akun...' : 'Masuk ke Ruang Kerja'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openRegistrationView}
+                    data-testid="open-school-registration-btn"
+                    className="w-full py-2.5 px-4 text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>Registrasi Sekolah (Tarik Data Google Sheet)</span>
+                  </button>
+                </div>
 
                 <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
-                  Belum punya akun atau lupa kata sandi? Hubungi{' '}
-                  <strong className="font-semibold text-slate-700">
-                    Admin Dinas / Koordinator
-                  </strong>{' '}
-                  untuk pembuatan akun atau reset sandi melalui menu Manajemen Pengguna.
+                  Sekolah baru wajib melakukan{' '}
+                  <strong className="font-semibold text-slate-700">Registrasi Sekolah</strong>{' '}
+                  terlebih dahulu menggunakan NPSN, ID Sekolah, Username, dan Kata Sandi yang
+                  diberikan oleh Admin Dinas.
                 </div>
               </form>
             )}
@@ -394,6 +731,14 @@ export function OperatorAuthScreen({
       <footer className="border-t border-slate-200 bg-white py-4 px-6 text-center text-xs text-slate-500">
         SIMLAPOR Satdik · Administrasi Laporan Bulanan Satuan Pendidikan
       </footer>
+
+      <SheetProgressModal
+        state={regProgress.state}
+        confirmLabel={
+          regProgress.state.phase === 'success' ? 'Kembali ke Halaman Login' : 'Tutup'
+        }
+        onConfirmClose={handleCloseProgressModal}
+      />
     </div>
   );
 }

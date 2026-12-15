@@ -35,6 +35,11 @@ import {
   syncIdentitasToSuratPengantar,
 } from './src/utils/reportDefaults.ts';
 import { isSafeExternalLogoUrl, normalizeLogoUrl } from './src/utils/logoUrl.ts';
+import {
+  buildSyncBreakdownFromReport,
+  normalizeNpsnInput,
+  normalizeSchoolIdInput,
+} from './src/utils/sheetSyncProgress.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
@@ -506,10 +511,12 @@ export async function startServer() {
   app.get('/api/auth/status', (_req, res) => {
     const hasAdmin = db.operators.some((o) => o.peran === 'admin_dinas' && o.aktif);
     const admin = db.operators.find((o) => o.peran === 'admin_dinas');
+    const hasSheetConnection = Boolean(getEffectiveSheetConfig(undefined, true).webAppUrl);
     res.json({
       needsSetup: !hasAdmin,
       totalUsers: db.operators.length,
       schoolName: admin?.namaSekolah || 'Portal SIMLAPOR Satdik',
+      hasSheetConnection,
     });
   });
 
@@ -630,6 +637,15 @@ export async function startServer() {
       return;
     }
 
+    if (user.peran !== 'admin_dinas' && user.registered === false) {
+      res.status(403).json({
+        error:
+          'Sekolah belum melakukan registrasi & tarik data awal dari Google Sheet. Silakan klik tombol "Registrasi Sekolah" terlebih dahulu.',
+        requiresRegistration: true,
+      });
+      return;
+    }
+
     loginAttempts.delete(rateKey);
     user.lastLoginAt = new Date().toISOString();
     saveDb(db);
@@ -641,6 +657,189 @@ export async function startServer() {
       token,
       user: sanitizeUser(user),
     });
+  });
+
+  // --- SCHOOL REGISTRATION + INITIAL GOOGLE SHEET PULL ---
+  app.post('/api/auth/register-pull', async (req, res) => {
+    const rawUsername = String(req.body?.username || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const rawSchoolId = normalizeSchoolIdInput(String(req.body?.schoolId || ''));
+    const rawNpsn = normalizeNpsnInput(String(req.body?.npsn || ''));
+    const requestedPeriode = String(req.body?.periode || '').trim();
+    const nowDate = new Date();
+    const targetPeriode = isValidPeriode(requestedPeriode)
+      ? requestedPeriode
+      : `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`;
+
+    if (!rawNpsn || !rawSchoolId || !rawUsername || !password) {
+      res.status(400).json({
+        error: 'NPSN Sekolah, ID Sekolah, Username, dan Kata Sandi wajib diisi lengkap.',
+      });
+      return;
+    }
+
+    const rateKey = `reg:${req.ip || 'local'}:${rawUsername}`;
+    const attempt = loginAttempts.get(rateKey);
+    const now = Date.now();
+    if (attempt && attempt.resetAt > now && attempt.count >= 10) {
+      res.status(429).json({
+        error: 'Terlalu banyak percobaan registrasi gagal. Coba lagi dalam beberapa menit.',
+      });
+      return;
+    }
+
+    const user = db.operators.find(
+      (o) => o.username.toLowerCase() === rawUsername || o.email.toLowerCase() === rawUsername
+    );
+
+    if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+      const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+      loginAttempts.set(rateKey, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
+      res.status(401).json({
+        error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
+      });
+      return;
+    }
+
+    if (!user.aktif) {
+      res.status(403).json({
+        error: 'Akun operator ini sedang dinonaktifkan. Hubungi Admin Dinas / Koordinator.',
+      });
+      return;
+    }
+
+    if (user.peran === 'admin_dinas') {
+      res.status(400).json({
+        error: 'Akun Admin Dinas tidak perlu registrasi sekolah. Silakan langsung masuk melalui halaman login.',
+      });
+      return;
+    }
+
+    const expectedSchoolId = normalizeSchoolIdInput(user.schoolId || '');
+    if (!expectedSchoolId || rawSchoolId !== expectedSchoolId) {
+      res.status(400).json({
+        error:
+          'ID Sekolah tidak sesuai dengan data yang didaftarkan oleh Admin. Periksa kembali ID Sekolah Anda.',
+      });
+      return;
+    }
+
+    const existingSchool = db.schools[expectedSchoolId];
+    const expectedNpsn = normalizeNpsnInput(
+      user.npsn || existingSchool?.identitas?.npsn || ''
+    );
+    if (expectedNpsn && rawNpsn !== expectedNpsn) {
+      res.status(400).json({
+        error:
+          'NPSN Sekolah tidak sesuai dengan data yang didaftarkan oleh Admin. Periksa kembali NPSN Anda.',
+      });
+      return;
+    }
+
+    loginAttempts.delete(rateKey);
+
+    const school =
+      existingSchool ||
+      ensureSchoolRecord(db, {
+        schoolId: expectedSchoolId,
+        jenjang: user.jenjang,
+        npsn: user.npsn || String(req.body?.npsn || '').trim(),
+        namaSekolah: user.namaSekolah,
+      });
+
+    const activeConfig = school.sheetConfig?.webAppUrl
+      ? school.sheetConfig
+      : db.sheetConfig?.webAppUrl
+        ? db.sheetConfig
+        : getEffectiveSheetConfig(undefined, true);
+
+    if (!activeConfig.webAppUrl) {
+      res.status(400).json({
+        error:
+          'Koneksi Google Sheet belum diatur oleh Admin Dinas. Hubungi Admin untuk mengatur URL Google Apps Script terlebih dahulu.',
+      });
+      return;
+    }
+
+    try {
+      const url = new URL(validateAppsScriptUrl(activeConfig.webAppUrl).toString());
+      url.searchParams.set('action', 'pull');
+      url.searchParams.set('periode', targetPeriode);
+      url.searchParams.set('schoolId', school.schoolId);
+      const cleanNpsnParam = String(req.body?.npsn || school.identitas.npsn || user.npsn || '').trim();
+      if (cleanNpsnParam) {
+        url.searchParams.set('npsn', cleanNpsnParam);
+      }
+
+      const data = await safeAppsScriptFetch(url.toString(), { method: 'GET' });
+      const pulledIdentitas =
+        data.identitas && typeof data.identitas === 'object' ? data.identitas : null;
+      const pulledReport =
+        data.report && typeof data.report === 'object' ? data.report : null;
+
+      if (data.found === false || (!pulledIdentitas && !pulledReport)) {
+        res.status(404).json({
+          error: `Data untuk sekolah ${school.identitas.namaSekolah || school.schoolId} (NPSN ${cleanNpsnParam}) pada periode ${formatPeriodeLabel(targetPeriode)} belum ditemukan di Google Sheet. Pastikan data sudah tersedia di Google Sheet atau pilih periode yang sesuai.`,
+        });
+        return;
+      }
+
+      applyPulledSchoolPayload(school, targetPeriode, pulledIdentitas, pulledReport);
+
+      if (data.spreadsheetTitle && typeof data.spreadsheetTitle === 'string') {
+        school.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
+      }
+      if (data.spreadsheetUrl && typeof data.spreadsheetUrl === 'string') {
+        try {
+          school.sheetConfig.spreadsheetUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
+        } catch {
+          // ignore non-standard url
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      user.registered = true;
+      user.registeredAt = nowIso;
+
+      const builtReport = buildSingleSchoolReport(
+        school,
+        targetPeriode,
+        getRegisteredSchoolSignatories(school.schoolId)
+      );
+      const syncSummary = buildSyncBreakdownFromReport('register_pull', builtReport, {
+        spreadsheetTitle:
+          data.spreadsheetTitle || activeConfig.spreadsheetTitle || 'Google Sheets',
+        schoolId: school.schoolId,
+      });
+
+      school.syncLogs.unshift({
+        timestamp: nowIso,
+        periode: targetPeriode,
+        aksi: 'TARIK',
+        operatorEmail: `${user.nama} (@${user.username})`,
+        operatorPeran: user.peran,
+        ringkasan: `Registrasi sekolah & tarik data ${formatPeriodeLabel(targetPeriode)} (Siswa ${builtReport.siswaTingkat.length} kls · Guru ${builtReport.guru.length} · Tendik ${builtReport.tendik.length})`,
+        schoolId: school.schoolId,
+        schoolName: school.identitas.namaSekolah || school.schoolId,
+      });
+      school.syncLogs = school.syncLogs.slice(0, 100);
+      school.updatedAt = nowIso;
+      saveDb(db);
+
+      res.json({
+        ok: true,
+        username: user.username,
+        schoolId: school.schoolId,
+        schoolName: school.identitas.namaSekolah || user.namaSekolah || school.schoolId,
+        npsn: school.identitas.npsn || user.npsn,
+        periode: targetPeriode,
+        syncSummary,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        error: err?.message || 'Gagal menarik data sekolah dari Google Sheets.',
+      });
+    }
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res) => {
@@ -772,6 +971,7 @@ export async function startServer() {
       namaSekolah: cleanSekolah,
       jabatan: String(jabatan || 'Operator Sekolah').trim().slice(0, 100),
       aktif: aktif !== false,
+      registered: cleanRole === 'admin_dinas' ? true : false,
       createdAt: new Date().toISOString(),
       passwordHash: hash,
       passwordSalt: salt,
@@ -1617,18 +1817,25 @@ export async function startServer() {
         saveDb(db);
 
         const agg = aggregateSchoolReports(getAllSchoolsList(), periode, scope.jenjangFilter);
+        const effCfg = getEffectiveSheetConfig(undefined, isAdmin);
+        const syncSummary = buildSyncBreakdownFromReport('pull', agg.report, {
+          spreadsheetTitle: data.spreadsheetTitle || effCfg.spreadsheetTitle,
+          pulledSchoolsCount: pulledCount,
+          schoolId: 'ALL',
+        });
         res.json({
           report: agg.report,
           monthlyTrends: agg.monthlyTrends,
           availablePeriods: agg.availablePeriods,
           syncLogs: agg.syncLogs,
-          sheetConfig: getEffectiveSheetConfig(undefined, isAdmin),
+          sheetConfig: effCfg,
           scopeMode: 'aggregate',
           activeSchoolId: 'ALL',
           activeJenjang: scope.jenjangFilter,
           schools: agg.allSummaries,
           filteredSchools: agg.filteredSummaries,
           pulledCount,
+          syncSummary,
         });
       } catch (err: any) {
         res.status(502).json({
@@ -1720,18 +1927,30 @@ export async function startServer() {
           )
         : [];
 
+      const builtSingleReport = buildSingleSchoolReport(
+        school,
+        periode,
+        getRegisteredSchoolSignatories(school.schoolId)
+      );
+      const effSingleCfg = getEffectiveSheetConfig(school, isAdmin);
+      const syncSummary = buildSyncBreakdownFromReport('pull', builtSingleReport, {
+        spreadsheetTitle: data.spreadsheetTitle || effSingleCfg.spreadsheetTitle,
+        schoolId: school.schoolId,
+      });
+
       res.json({
-        report: buildSingleSchoolReport(school, periode, getRegisteredSchoolSignatories(school.schoolId)),
+        report: builtSingleReport,
         monthlyTrends: computeSchoolTrends([school]),
         availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
         syncLogs: school.syncLogs.slice(0, 40),
-        sheetConfig: getEffectiveSheetConfig(school, isAdmin),
+        sheetConfig: effSingleCfg,
         scopeMode: 'single',
         activeSchoolId: school.schoolId,
         activeJenjang: isAdmin ? scope.jenjangFilter : (school.jenjang as JenjangFilter),
         schools: allSummaries,
         filteredSchools: filteredSummaries,
         pulledCount: 1,
+        syncSummary,
       });
     } catch (err: any) {
       res.status(502).json({
@@ -1818,10 +2037,17 @@ export async function startServer() {
       school.syncLogs = school.syncLogs.slice(0, 100);
       saveDb(db);
 
+      const syncSummary = buildSyncBreakdownFromReport('push', report, {
+        spreadsheetTitle: activeConfig.spreadsheetTitle,
+        operatorsCount: scopedOperators.length,
+        schoolId: school.schoolId,
+      });
+
       res.json({
         ok: true,
         logEntry,
         syncLogs: school.syncLogs.slice(0, 40),
+        syncSummary,
       });
     } catch (err: any) {
       res.status(502).json({

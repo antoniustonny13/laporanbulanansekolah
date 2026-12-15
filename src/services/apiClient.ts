@@ -9,6 +9,7 @@ import {
   type SyncLogEntry,
   type UserRole,
 } from '../types/report';
+import { type SheetSyncBreakdown } from '../utils/sheetSyncProgress';
 
 // Strictly in-memory session token (never stored in localStorage or sessionStorage)
 let sessionToken: string | null = null;
@@ -17,6 +18,15 @@ export class SessionExpiredError extends Error {
   constructor(message = 'Sesi login telah berakhir. Silakan masuk kembali.') {
     super(message);
     this.name = 'SessionExpiredError';
+  }
+}
+
+export class RegistrationRequiredError extends Error {
+  constructor(
+    message = 'Sekolah belum melakukan registrasi & tarik data awal dari Google Sheet.'
+  ) {
+    super(message);
+    this.name = 'RegistrationRequiredError';
   }
 }
 
@@ -51,6 +61,9 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     throw new SessionExpiredError(json?.error);
   }
   if (!res.ok) {
+    if (res.status === 403 && json?.requiresRegistration) {
+      throw new RegistrationRequiredError(json?.error);
+    }
     throw new Error(json?.error || `Permintaan gagal (HTTP ${res.status})`);
   }
   return json as T;
@@ -60,6 +73,17 @@ export interface AuthStatusResponse {
   needsSetup: boolean;
   totalUsers: number;
   schoolName: string;
+  hasSheetConnection?: boolean;
+}
+
+export interface RegisterPullResponse {
+  ok: boolean;
+  username: string;
+  schoolId: string;
+  schoolName: string;
+  npsn: string;
+  periode: string;
+  syncSummary: SheetSyncBreakdown;
 }
 
 export async function getAuthStatus(): Promise<AuthStatusResponse> {
@@ -92,6 +116,19 @@ export async function loginOperator(
   });
   setSessionToken(res.token);
   return res;
+}
+
+export async function registerAndPullSchool(payload: {
+  npsn: string;
+  schoolId: string;
+  username: string;
+  password: string;
+  periode: string;
+}): Promise<RegisterPullResponse> {
+  return apiFetch<RegisterPullResponse>('/api/auth/register-pull', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function logoutOperator(): Promise<void> {
@@ -192,6 +229,7 @@ export interface ReportBundleResponse {
   schools: SchoolSummaryItem[];
   filteredSchools: SchoolSummaryItem[];
   pulledCount?: number;
+  syncSummary?: SheetSyncBreakdown;
 }
 
 export async function getMonthlyReport(
@@ -265,7 +303,12 @@ export async function pullFromGoogleSheet(
 export async function pushToGoogleSheet(
   periode: string,
   schoolId?: string
-): Promise<{ ok: boolean; logEntry: SyncLogEntry; syncLogs: SyncLogEntry[] }> {
+): Promise<{
+  ok: boolean;
+  logEntry: SyncLogEntry;
+  syncLogs: SyncLogEntry[];
+  syncSummary?: SheetSyncBreakdown;
+}> {
   return apiFetch('/api/sheets/push', {
     method: 'POST',
     body: JSON.stringify({ periode, schoolId }),

@@ -492,6 +492,15 @@ export function ManajemenOperatorView({
                           {op.aktif ? 'Aktif' : 'Nonaktif'}
                         </span>
                       )}
+                      {op.peran !== 'admin_dinas' && (
+                        <div
+                          className={`text-[10px] font-medium mt-0.5 ${
+                            op.registered === false ? 'text-amber-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {op.registered === false ? 'Belum Registrasi' : 'Sudah Registrasi'}
+                        </div>
+                      )}
                     </td>
                     {canManage && (
                       <td className="py-3 px-4 text-right whitespace-nowrap">
