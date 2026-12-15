@@ -2,11 +2,15 @@ import { build } from 'esbuild';
 import fs from 'fs';
 import path from 'path';
 
-const outDir = path.resolve(process.cwd(), 'dist-electron');
+const rootDir = process.cwd();
+const outDir = path.resolve(rootDir, 'dist-electron');
+const distDir = path.resolve(rootDir, 'dist');
+const stagingDir = path.resolve(rootDir, 'dist-app');
+
 fs.mkdirSync(outDir, { recursive: true });
 
 await build({
-  entryPoints: [path.resolve(process.cwd(), 'server.ts')],
+  entryPoints: [path.resolve(rootDir, 'server.ts')],
   bundle: true,
   platform: 'node',
   target: 'node20',
@@ -18,3 +22,49 @@ await build({
 });
 
 console.log('Server bundle generated at dist-electron/server.cjs');
+
+// Assemble a clean, zero-dependency Electron app staging folder (dist-app/)
+// so electron-builder never runs npm/bun node_modules tree inspection or bundles dev packages.
+if (!fs.existsSync(path.join(distDir, 'index.html'))) {
+  throw new Error('dist/index.html tidak ditemukan. Jalankan "npm run build" terlebih dahulu.');
+}
+
+const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+
+fs.rmSync(stagingDir, { recursive: true, force: true });
+fs.mkdirSync(path.join(stagingDir, 'electron'), { recursive: true });
+fs.mkdirSync(path.join(stagingDir, 'dist-electron'), { recursive: true });
+
+const appPkg = {
+  name: rootPkg.name || 'simlapor-satdik',
+  version: rootPkg.version || '1.0.0',
+  description: rootPkg.description || 'Aplikasi Laporan Bulanan Satuan Pendidikan (SIMLAPOR Satdik)',
+  author: rootPkg.author || 'SIMLAPOR Satdik',
+  main: 'electron/main.cjs',
+};
+
+fs.writeFileSync(
+  path.join(stagingDir, 'package.json'),
+  JSON.stringify(appPkg, null, 2) + '\n',
+  'utf8'
+);
+
+fs.copyFileSync(
+  path.join(rootDir, 'electron', 'main.cjs'),
+  path.join(stagingDir, 'electron', 'main.cjs')
+);
+fs.copyFileSync(
+  path.join(rootDir, 'electron', 'preload.cjs'),
+  path.join(stagingDir, 'electron', 'preload.cjs')
+);
+fs.copyFileSync(
+  path.join(outDir, 'server.cjs'),
+  path.join(stagingDir, 'dist-electron', 'server.cjs')
+);
+fs.cpSync(distDir, path.join(stagingDir, 'dist'), { recursive: true, force: true });
+fs.copyFileSync(
+  path.join(rootDir, 'electron-builder.yml'),
+  path.join(stagingDir, 'electron-builder.yml')
+);
+
+console.log('Clean Electron staging folder assembled at dist-app/');

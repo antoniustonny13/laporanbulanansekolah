@@ -3,22 +3,18 @@ productName: SIMLAPOR Satdik
 copyright: Copyright © 2026 SIMLAPOR Satdik
 electronVersion: "35.0.0"
 npmRebuild: false
+buildDependenciesFromSource: false
 asar: true
 asarUnpack:
   - dist/**
   - dist-electron/**
+publish: null
 directories:
-  output: release
+  output: ../release
 files:
-  - dist/**/*
-  - dist-electron/**/*
-  - electron/main.cjs
-  - electron/preload.cjs
-  - package.json
-  - "!node_modules/**"
-  - "!.data/**"
-  - "!.playwright-cli/**"
+  - "**/*"
 win:
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch:

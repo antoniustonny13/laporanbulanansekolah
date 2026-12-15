@@ -13,7 +13,7 @@ if errorlevel 1 (
 )
 
 echo [1/4] Memasang dependensi proyek...
-call npm install
+call npm install --legacy-peer-deps --no-audit --no-fund
 if errorlevel 1 goto :fail
 
 echo.
@@ -22,13 +22,14 @@ call npm run build
 if errorlevel 1 goto :fail
 
 echo.
-echo [3/4] Membundel server lokal (esbuild)...
+echo [3/4] Membundel server lokal dan menyiapkan paket Electron...
 call npm run build:server
 if errorlevel 1 goto :fail
 
 echo.
 echo [4/4] Mengemas aplikasi menjadi Windows .exe (Installer + Portable)...
-call npx --yes electron-builder --config electron-builder.yml --win
+set CSC_IDENTITY_AUTO_DISCOVERY=false
+call npx --yes electron-builder@26.18.0 --projectDir dist-app --win --publish never
 if errorlevel 1 goto :fail
 
 echo.
