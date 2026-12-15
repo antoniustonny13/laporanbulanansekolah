@@ -2,8 +2,8 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import type { AddressInfo } from 'net';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { createServer as createViteServer } from 'vite';
 import {
   type IdentitasSekolah,
   type MonthlyReportData,
@@ -36,7 +36,9 @@ interface SessionRecord {
   expiresAt: number;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = path.resolve(
+  process.env.SIMLAPOR_DATA_DIR || path.resolve(process.cwd(), '.data')
+);
 const DB_FILE = path.resolve(DATA_DIR, 'simlapor-db.json');
 
 const VALID_ROLES: UserRole[] = [
@@ -309,7 +311,7 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   next();
 }
 
-async function startServer() {
+export async function startServer() {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
 
@@ -973,23 +975,36 @@ async function startServer() {
   // Mount Vite in dev or serve static dist in production
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const distDir = path.resolve(
+      process.env.SIMLAPOR_DIST_DIR || path.resolve(process.cwd(), 'dist')
+    );
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }
 
-  const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SIMLAPOR Satdik server running on http://0.0.0.0:${PORT}`);
+  const HOST = process.env.HOST || '0.0.0.0';
+  const rawPort = process.env.PORT;
+  const PORT = rawPort !== undefined && rawPort !== '' ? Number(rawPort) : 3000;
+
+  return new Promise<{ server: ReturnType<typeof app.listen>; port: number }>((resolve) => {
+    const server = app.listen(PORT, HOST, () => {
+      const addr = server.address() as AddressInfo | null;
+      const actualPort = addr ? addr.port : PORT;
+      console.log(`SIMLAPOR Satdik server running on http://${HOST}:${actualPort}`);
+      resolve({ server, port: actualPort });
+    });
   });
 }
 
-startServer();
+if (process.env.SIMLAPOR_EMBEDDED !== '1') {
+  startServer();
+}
