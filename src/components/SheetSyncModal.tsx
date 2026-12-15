@@ -8,6 +8,7 @@ interface SheetSyncModalProps {
   config: SheetSyncConfig;
   canConfigure: boolean;
   showConnectionGuide?: boolean;
+  schoolId?: string;
   onSaved: (next: SheetSyncConfig) => void;
   onClose: () => void;
 }
@@ -17,6 +18,7 @@ export function SheetSyncModal({
   config,
   canConfigure,
   showConnectionGuide = false,
+  schoolId,
   onSaved,
   onClose,
 }: SheetSyncModalProps) {
@@ -62,6 +64,7 @@ export function SheetSyncModal({
         spreadsheetTitle: title,
         spreadsheetUrl: sheetUrl,
         webAppUrl,
+        schoolId,
       });
       onSaved(saved);
       onClose();

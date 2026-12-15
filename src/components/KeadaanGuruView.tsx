@@ -1,11 +1,14 @@
 import { useState, useMemo } from 'react';
-import { Plus, Search, Pencil, Trash2, FileDown, X, Lock } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, FileDown, X, Lock, Layers } from 'lucide-react';
 import { type GuruRow } from '../types/report';
+import { createBlankGuruBatch, createBlankGuruRow } from '../utils/reportDefaults';
 import { TablePagination, useTablePagination } from './TablePagination';
 
 interface KeadaanGuruViewProps {
   rows: GuruRow[];
   canEdit: boolean;
+  isAggregateView?: boolean;
+  onOpenDataEntry?: () => void;
   onChange: (next: GuruRow[]) => void;
   onExportPdf: () => void;
 }
@@ -39,6 +42,8 @@ function emptyGuru(): GuruRow {
 export function KeadaanGuruView({
   rows,
   canEdit,
+  isAggregateView = false,
+  onOpenDataEntry,
   onChange,
   onExportPdf,
 }: KeadaanGuruViewProps) {
@@ -46,6 +51,28 @@ export function KeadaanGuruView({
   const [sertifFilter, setSertifFilter] = useState<'all' | 'Sudah' | 'Belum'>('all');
   const [editing, setEditing] = useState<GuruRow | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [quickRows, setQuickRows] = useState<GuruRow[] | null>(null);
+
+  const effectiveCanEdit = canEdit && !isAggregateView;
+
+  const openQuickEntry = () => {
+    setQuickRows(createBlankGuruBatch(5));
+  };
+
+  const handleSaveQuickRows = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickRows) return;
+    const valid = quickRows
+      .filter((r) => r.nama.trim().length > 0)
+      .map((r) => ({
+        ...r,
+        nama: r.nama.trim(),
+        bidangSertifikasi: r.sertifikasi === 'Sudah' ? r.bidangSertifikasi.trim() : '',
+      }));
+    if (valid.length === 0) return;
+    onChange([...rows, ...valid]);
+    setQuickRows(null);
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -56,7 +83,9 @@ export function KeadaanGuruView({
         r.nama.toLowerCase().includes(q) ||
         r.nip.toLowerCase().includes(q) ||
         r.nuptk.toLowerCase().includes(q) ||
-        r.bidangSertifikasi.toLowerCase().includes(q)
+        r.bidangSertifikasi.toLowerCase().includes(q) ||
+        (r._schoolName || '').toLowerCase().includes(q) ||
+        (r._jenjang || '').toLowerCase().includes(q)
       );
     });
   }, [rows, query, sertifFilter]);
@@ -103,26 +132,63 @@ export function KeadaanGuruView({
             <FileDown className="w-3.5 h-3.5" />
             Ekspor PDF Bagian D
           </button>
-          {canEdit && (
+          {effectiveCanEdit ? (
+            <>
+              <button
+                type="button"
+                onClick={openQuickEntry}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Pengisian Awal Cepat
+              </button>
+              <button
+                type="button"
+                data-testid="btn-tambah-guru"
+                onClick={() => {
+                  setIsNew(true);
+                  setEditing(emptyGuru());
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Guru
+              </button>
+            </>
+          ) : isAggregateView && onOpenDataEntry ? (
             <button
               type="button"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(emptyGuru());
-              }}
+              data-testid="btn-open-entry-guru"
+              onClick={onOpenDataEntry}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Tambah Guru
+              Tambah / Buka Pengisian Guru
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
-      {!canEdit && (
-        <div className="flex items-center gap-2.5 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
-          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-          <span>Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Guru.</span>
+      {!effectiveCanEdit && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
+          <div className="flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+            <span>
+              {isAggregateView
+                ? 'Mode Rekap Admin. Klik Buka Pengisian Data untuk memilih atau menambahkan sekolah lalu langsung input data guru.'
+                : 'Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Guru.'}
+            </span>
+          </div>
+          {isAggregateView && onOpenDataEntry && (
+            <button
+              type="button"
+              onClick={onOpenDataEntry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Buka Pengisian Data
+            </button>
+          )}
         </div>
       )}
 
@@ -137,7 +203,11 @@ export function KeadaanGuruView({
               setQuery(e.target.value);
               pagination.setPage(1);
             }}
-            placeholder="Cari nama, NIP, NUPTK, atau bidang..."
+            placeholder={
+              isAggregateView
+                ? 'Cari nama guru, sekolah, jenjang, atau NIP...'
+                : 'Cari nama, NIP, NUPTK, atau bidang...'
+            }
             className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
@@ -177,18 +247,40 @@ export function KeadaanGuruView({
                 ? 'Belum ada data guru untuk periode ini'
                 : 'Tidak ada data guru yang sesuai dengan pencarian'}
             </p>
-            {canEdit && rows.length === 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsNew(true);
-                  setEditing(emptyGuru());
-                }}
-                className="mt-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
-              >
-                Tambah Data Guru Pertama
-              </button>
-            )}
+            {effectiveCanEdit && rows.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={openQuickEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  Pengisian Awal Cepat (Banyak Baris)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNew(true);
+                    setEditing(emptyGuru());
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Data Guru Lengkap
+                </button>
+              </div>
+            ) : isAggregateView && rows.length === 0 && onOpenDataEntry ? (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={onOpenDataEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah / Buka Pengisian Guru
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -196,6 +288,9 @@ export function KeadaanGuruView({
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold">No</th>
+                  {isAggregateView && (
+                    <th className="py-2.5 px-3 font-semibold">Sekolah / Jenjang</th>
+                  )}
                   <th className="py-2.5 px-3 font-semibold">Nama &amp; TTL</th>
                   <th className="py-2.5 px-3 font-semibold">JK</th>
                   <th className="py-2.5 px-3 font-semibold">NIP / NIK</th>
@@ -205,7 +300,7 @@ export function KeadaanGuruView({
                   <th className="py-2.5 px-3 font-semibold">Sertifikasi</th>
                   <th className="py-2.5 px-3 font-semibold">Ijazah / Prodi</th>
                   <th className="py-2.5 px-3 font-semibold">TMT Sekolah</th>
-                  {canEdit && <th className="py-2.5 px-3 font-semibold text-right">Aksi</th>}
+                  {effectiveCanEdit && <th className="py-2.5 px-3 font-semibold text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -214,6 +309,16 @@ export function KeadaanGuruView({
                     <td className="py-3 px-3 font-mono tabular-nums text-slate-500">
                       {pagination.startIndex + idx + 1}
                     </td>
+                    {isAggregateView && (
+                      <td className="py-3 px-3 min-w-[160px]">
+                        <div className="font-semibold text-slate-900">
+                          {g._schoolName || '-'}
+                        </div>
+                        <div className="text-[11px] font-mono text-blue-700 mt-0.5">
+                          {g._jenjang || '-'} {g._npsn ? `· ${g._npsn}` : ''}
+                        </div>
+                      </td>
+                    )}
                     <td className="py-3 px-3 min-w-[170px]">
                       <div className="font-semibold text-slate-900">{g.nama}</div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
@@ -266,7 +371,7 @@ export function KeadaanGuruView({
                     <td className="py-3 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {g.tmtTugasSekolah || '-'}
                     </td>
-                    {canEdit && (
+                    {effectiveCanEdit && (
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
@@ -456,6 +561,202 @@ export function KeadaanGuruView({
               >
                 Simpan Data Guru
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Quick Multi-Row Initial Entry Modal */}
+      {quickRows && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveQuickRows}
+            className="bg-white border border-slate-200 rounded-xl max-w-5xl w-full max-h-[90vh] flex flex-col shadow-xl"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Pengisian Data Awal Guru (Input Cepat)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Isi beberapa data guru sekaligus. Baris yang nama lengkapnya dikosongkan tidak akan disimpan. Rincian SK/TMT dapat dilengkapi kemudian melalui tombol ubah.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickRows(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-auto flex-1">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="py-2 px-2 w-8">No</th>
+                    <th className="py-2 px-2 min-w-[180px]">Nama Lengkap *</th>
+                    <th className="py-2 px-2 w-20">JK</th>
+                    <th className="py-2 px-2 min-w-[140px]">NIP</th>
+                    <th className="py-2 px-2 min-w-[130px]">NUPTK</th>
+                    <th className="py-2 px-2 w-24">Golongan</th>
+                    <th className="py-2 px-2 w-28">Sertifikasi</th>
+                    <th className="py-2 px-2 w-24">Ijazah</th>
+                    <th className="py-2 px-2 min-w-[120px]">Prodi</th>
+                    <th className="py-2 px-2 w-8" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {quickRows.map((row, idx) => {
+                    const patch = (next: Partial<GuruRow>) =>
+                      setQuickRows((prev) =>
+                        prev ? prev.map((r) => (r.id === row.id ? { ...r, ...next } : r)) : prev
+                      );
+                    return (
+                      <tr key={row.id}>
+                        <td className="py-2 px-2 font-mono text-slate-500">{idx + 1}</td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.nama}
+                            onChange={(e) => patch({ nama: e.target.value })}
+                            placeholder={`Nama guru ${idx + 1}`}
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <select
+                            value={row.jk}
+                            onChange={(e) => patch({ jk: e.target.value as 'L' | 'P' })}
+                            className="w-full px-1.5 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            <option value="L">L</option>
+                            <option value="P">P</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.nip}
+                            onChange={(e) => patch({ nip: e.target.value })}
+                            placeholder="NIP (opsional)"
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.nuptk}
+                            onChange={(e) => patch({ nuptk: e.target.value })}
+                            placeholder="NUPTK"
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.golongan}
+                            onChange={(e) => patch({ golongan: e.target.value })}
+                            placeholder="III/a"
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <select
+                            value={row.sertifikasi}
+                            onChange={(e) =>
+                              patch({ sertifikasi: e.target.value as 'Sudah' | 'Belum' })
+                            }
+                            className="w-full px-1.5 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            <option value="Belum">Belum</option>
+                            <option value="Sudah">Sudah</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.ijazahTerakhir}
+                            onChange={(e) => patch({ ijazahTerakhir: e.target.value })}
+                            placeholder="S1"
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.prodi}
+                            onChange={(e) => patch({ prodi: e.target.value })}
+                            placeholder="PGSD / Mapel"
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1 text-center">
+                          {quickRows.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label="Hapus baris"
+                              onClick={() =>
+                                setQuickRows((prev) =>
+                                  prev ? prev.filter((r) => r.id !== row.id) : prev
+                                )
+                              }
+                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQuickRows((prev) =>
+                      prev ? [...prev, createBlankGuruRow(prev.length)] : prev
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Baris Kosong
+                </button>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-between gap-3">
+              <span className="text-xs text-slate-600">
+                Siap ditambahkan:{' '}
+                <strong className="font-mono text-slate-900">
+                  {quickRows.filter((r) => r.nama.trim().length > 0).length} guru
+                </strong>
+              </span>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setQuickRows(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={quickRows.every((r) => !r.nama.trim())}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  Tambahkan ke Daftar Guru
+                </button>
+              </div>
             </div>
           </form>
         </div>

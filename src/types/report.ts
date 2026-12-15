@@ -1,8 +1,15 @@
+import { toNum } from '../utils/numericInput';
+
 export type UserRole =
   | 'admin_dinas'
   | 'kepala_sekolah'
   | 'operator_sekolah'
   | 'operator_sarpras';
+
+export type JenjangSekolah = 'SD' | 'SMP' | 'SMA' | 'SMK';
+export type JenjangFilter = 'ALL' | JenjangSekolah;
+
+export const JENJANG_OPTIONS: JenjangSekolah[] = ['SD', 'SMP', 'SMA', 'SMK'];
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   admin_dinas: 'Admin Dinas / Koordinator',
@@ -12,10 +19,10 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
-  admin_dinas: 'Akses penuh seluruh modul, manajemen peran operator, sinkronisasi Google Sheet, dan ekspor PDF.',
-  kepala_sekolah: 'Tinjau seluruh laporan, kelola Surat Pengantar & pengesahan, sinkronisasi Sheet, dan ekspor PDF.',
-  operator_sekolah: 'Input dan perbarui Identitas Sekolah, Siswa, Guru, Tendik, Sarpras, Surat Pengantar, serta sinkronisasi.',
-  operator_sarpras: 'Input dan perbarui data Ruangan & Sarana Prasarana, lihat ringkasan, dan ekspor laporan Sarpras.',
+  admin_dinas: 'Akses penuh seluruh modul, filter lintas jenjang (SD/SMP/SMA/SMK), manajemen pengguna, sinkronisasi Google Sheet, dan ekspor PDF.',
+  kepala_sekolah: 'Tinjau seluruh laporan sekolah sendiri, kelola Surat Pengantar & pengesahan, sinkronisasi Sheet, dan ekspor PDF.',
+  operator_sekolah: 'Input dan perbarui Identitas Sekolah, Siswa, Guru, Tendik, Sarpras, Surat Pengantar milik sekolah sendiri.',
+  operator_sarpras: 'Input dan perbarui data Ruangan & Sarana Prasarana milik sekolah sendiri, lihat ringkasan, dan ekspor laporan Sarpras.',
 };
 
 export interface OperatorAccount {
@@ -24,6 +31,8 @@ export interface OperatorAccount {
   email: string;
   nama: string;
   peran: UserRole;
+  schoolId: string;
+  jenjang?: JenjangSekolah;
   npsn: string;
   namaSekolah?: string;
   jabatan: string;
@@ -41,6 +50,8 @@ export interface SheetSyncConfig {
 }
 
 export interface IdentitasSekolah {
+  schoolId?: string;
+  jenjang?: JenjangSekolah;
   npsn: string;
   namaSekolah: string;
   alamatJalan: string;
@@ -61,52 +72,63 @@ export interface IdentitasSekolah {
   luasTanahSekolah: string;
   nomorSertifikat: string;
   kepemilikanSertifikat: string;
+  namaKepalaSekolah: string;
+  nipKepalaSekolah: string;
+  namaOperator: string;
+  nipOperator: string;
 }
 
-export interface SiswaTingkatRow {
+export interface RowSchoolMeta {
+  _schoolId?: string;
+  _schoolName?: string;
+  _jenjang?: JenjangSekolah;
+  _npsn?: string;
+}
+
+export interface SiswaTingkatRow extends RowSchoolMeta {
   id: string;
   kelas: string;
-  jumlahRombel: number;
-  awalL: number;
-  awalP: number;
-  masukL: number;
-  masukP: number;
-  keluarL: number;
-  keluarP: number;
+  jumlahRombel: number | null;
+  awalL: number | null;
+  awalP: number | null;
+  masukL: number | null;
+  masukP: number | null;
+  keluarL: number | null;
+  keluarP: number | null;
 }
 
-export interface SiswaAgamaRow {
+export interface SiswaAgamaRow extends RowSchoolMeta {
   id: string;
   kelas: string;
-  islamL: number;
-  islamP: number;
-  protestanL: number;
-  protestanP: number;
-  katolikL: number;
-  katolikP: number;
-  hinduL: number;
-  hinduP: number;
-  budhaL: number;
-  budhaP: number;
+  islamL: number | null;
+  islamP: number | null;
+  protestanL: number | null;
+  protestanP: number | null;
+  katolikL: number | null;
+  katolikP: number | null;
+  hinduL: number | null;
+  hinduP: number | null;
+  budhaL: number | null;
+  budhaP: number | null;
 }
 
-export interface SiswaOapRow {
+export interface SiswaOapRow extends RowSchoolMeta {
   id: string;
   kelas: string;
-  lakiLaki: number;
-  perempuan: number;
+  lakiLaki: number | null;
+  perempuan: number | null;
 }
 
-export interface SiswaDoMengulangRow {
+export interface SiswaDoMengulangRow extends RowSchoolMeta {
   id: string;
   kelas: string;
-  doL: number;
-  doP: number;
-  mengulangL: number;
-  mengulangP: number;
+  doL: number | null;
+  doP: number | null;
+  mengulangL: number | null;
+  mengulangP: number | null;
 }
 
-export interface GuruRow {
+export interface GuruRow extends RowSchoolMeta {
   id: string;
   nama: string;
   tempatLahir: string;
@@ -130,7 +152,7 @@ export interface GuruRow {
   tmtTugasSekolah: string;
 }
 
-export interface TendikRow {
+export interface TendikRow extends RowSchoolMeta {
   id: string;
   nama: string;
   tempatLahir: string;
@@ -153,21 +175,21 @@ export interface TendikRow {
 
 export type KondisiSapras = 'Baik' | 'Rusak Ringan' | 'Rusak Sedang' | 'Rusak Berat';
 
-export interface SaprasRuanganRow {
+export interface SaprasRuanganRow extends RowSchoolMeta {
   id: string;
   namaRuangan: string;
-  panjang: number;
-  lebar: number;
-  luas: number;
+  panjang: number | null;
+  lebar: number | null;
+  luas: number | null;
   kondisi: KondisiSapras;
-  persentaseKerusakan: number;
+  persentaseKerusakan: number | null;
 }
 
-export interface SaprasSaranaRow {
+export interface SaprasSaranaRow extends RowSchoolMeta {
   id: string;
   jenisSarana: string;
   namaRuangan: string;
-  jumlah: number;
+  jumlah: number | null;
   kondisi: KondisiSapras;
 }
 
@@ -193,6 +215,8 @@ export interface SyncLogEntry {
   operatorEmail: string;
   operatorPeran: string;
   ringkasan: string;
+  schoolId?: string;
+  schoolName?: string;
 }
 
 export interface MonthlyTrendPoint {
@@ -209,6 +233,8 @@ export interface MonthlyTrendPoint {
 
 export interface MonthlyReportData {
   periode: string; // YYYY-MM
+  schoolId?: string;
+  jenjang?: JenjangSekolah;
   identitas: IdentitasSekolah;
   siswaTingkat: SiswaTingkatRow[];
   siswaAgama: SiswaAgamaRow[];
@@ -219,6 +245,26 @@ export interface MonthlyReportData {
   saprasRuangan: SaprasRuanganRow[];
   saprasSarana: SaprasSaranaRow[];
   suratPengantar: SuratPengantar;
+}
+
+export interface SchoolSummaryItem {
+  schoolId: string;
+  npsn: string;
+  namaSekolah: string;
+  jenjang: JenjangSekolah;
+  statusSekolah: 'Negeri' | 'Swasta';
+  akreditasi: IdentitasSekolah['akreditasi'];
+  kecamatan: string;
+  kabupatenKota: string;
+  hasDataForPeriode: boolean;
+  totalSiswa: number;
+  totalRombel: number;
+  totalGuru: number;
+  totalTendik: number;
+  totalRuangan: number;
+  totalSarana: number;
+  nomorSurat: string;
+  updatedAt?: string;
 }
 
 export type NavSection =
@@ -256,10 +302,26 @@ export function formatPeriodeLabel(periode: string): string {
   return `${BULAN_ID[monthIdx]} ${year}`;
 }
 
-export function createEmptyIdentitas(): IdentitasSekolah {
+export function createEmptyIdentitas(
+  overrides?: Partial<
+    Pick<
+      IdentitasSekolah,
+      | 'schoolId'
+      | 'jenjang'
+      | 'npsn'
+      | 'namaSekolah'
+      | 'namaKepalaSekolah'
+      | 'nipKepalaSekolah'
+      | 'namaOperator'
+      | 'nipOperator'
+    >
+  >
+): IdentitasSekolah {
   return {
-    npsn: '',
-    namaSekolah: '',
+    schoolId: overrides?.schoolId,
+    jenjang: overrides?.jenjang || 'SD',
+    npsn: overrides?.npsn || '',
+    namaSekolah: overrides?.namaSekolah || '',
     alamatJalan: '',
     desaKelurahan: '',
     kecamatan: '',
@@ -278,6 +340,10 @@ export function createEmptyIdentitas(): IdentitasSekolah {
     luasTanahSekolah: '',
     nomorSertifikat: '',
     kepemilikanSertifikat: 'Milik Pemerintah / Negara',
+    namaKepalaSekolah: overrides?.namaKepalaSekolah || '',
+    nipKepalaSekolah: overrides?.nipKepalaSekolah || '',
+    namaOperator: overrides?.namaOperator || '',
+    nipOperator: overrides?.nipOperator || '',
   };
 }
 
@@ -299,10 +365,33 @@ export function createEmptySuratPengantar(periode: string): SuratPengantar {
   };
 }
 
-export function createEmptyReport(periode: string): MonthlyReportData {
+export function createEmptyReport(
+  periode: string,
+  overrides?: Partial<
+    Pick<
+      IdentitasSekolah,
+      | 'schoolId'
+      | 'jenjang'
+      | 'npsn'
+      | 'namaSekolah'
+      | 'namaKepalaSekolah'
+      | 'nipKepalaSekolah'
+      | 'namaOperator'
+      | 'nipOperator'
+    >
+  >
+): MonthlyReportData {
+  const identitas = createEmptyIdentitas(overrides);
+  const suratPengantar = createEmptySuratPengantar(periode);
+  suratPengantar.namaKepalaSekolah = identitas.namaKepalaSekolah;
+  suratPengantar.nipKepalaSekolah = identitas.nipKepalaSekolah;
+  suratPengantar.namaOperator = identitas.namaOperator;
+  suratPengantar.nipOperator = identitas.nipOperator;
   return {
     periode,
-    identitas: createEmptyIdentitas(),
+    schoolId: overrides?.schoolId,
+    jenjang: overrides?.jenjang,
+    identitas,
     siswaTingkat: [],
     siswaAgama: [],
     siswaOap: [],
@@ -311,16 +400,22 @@ export function createEmptyReport(periode: string): MonthlyReportData {
     tendik: [],
     saprasRuangan: [],
     saprasSarana: [],
-    suratPengantar: createEmptySuratPengantar(periode),
+    suratPengantar,
   };
 }
 
 export function calcSiswaTingkatTotals(row: SiswaTingkatRow) {
-  const awalTotal = row.awalL + row.awalP;
-  const masukTotal = row.masukL + row.masukP;
-  const keluarTotal = row.keluarL + row.keluarP;
-  const akhirL = Math.max(0, row.awalL + row.masukL - row.keluarL);
-  const akhirP = Math.max(0, row.awalP + row.masukP - row.keluarP);
+  const awalL = toNum(row.awalL);
+  const awalP = toNum(row.awalP);
+  const masukL = toNum(row.masukL);
+  const masukP = toNum(row.masukP);
+  const keluarL = toNum(row.keluarL);
+  const keluarP = toNum(row.keluarP);
+  const awalTotal = awalL + awalP;
+  const masukTotal = masukL + masukP;
+  const keluarTotal = keluarL + keluarP;
+  const akhirL = Math.max(0, awalL + masukL - keluarL);
+  const akhirP = Math.max(0, awalP + masukP - keluarP);
   const akhirTotal = akhirL + akhirP;
   return { awalTotal, masukTotal, keluarTotal, akhirL, akhirP, akhirTotal };
 }
@@ -339,6 +434,18 @@ export function canEditSection(role: UserRole, section: NavSection): boolean {
   return false;
 }
 
+export function canViewUserManagement(role: UserRole): boolean {
+  return role === 'admin_dinas';
+}
+
 export function canViewSheetConnectionGuide(role: UserRole): boolean {
   return role === 'admin_dinas';
+}
+
+export function inferJenjangFromName(namaSekolah?: string): JenjangSekolah {
+  const upper = String(namaSekolah || '').toUpperCase();
+  if (/\bSMK\b|SMKN|SMKS|KEJURUAN/.test(upper)) return 'SMK';
+  if (/\bSMA\b|SMAN|SMAS|\bMA\b|MAN\b/.test(upper)) return 'SMA';
+  if (/\bSMP\b|SMPN|SMPS|MTS/.test(upper)) return 'SMP';
+  return 'SD';
 }

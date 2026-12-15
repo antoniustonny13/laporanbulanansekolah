@@ -12,7 +12,11 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import {
+  JENJANG_OPTIONS,
+  type JenjangFilter,
+  type JenjangSekolah,
   type OperatorAccount,
+  type SchoolSummaryItem,
   type UserRole,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
@@ -29,6 +33,7 @@ import { TablePagination, useTablePagination } from './TablePagination';
 
 interface ManajemenOperatorViewProps {
   operators: OperatorAccount[];
+  schools?: SchoolSummaryItem[];
   currentUser: OperatorAccount;
   defaultNpsn: string;
   defaultSekolah: string;
@@ -58,6 +63,7 @@ function formatDateTime(iso?: string): string {
 
 export function ManajemenOperatorView({
   operators,
+  schools = [],
   currentUser,
   defaultNpsn,
   defaultSekolah,
@@ -66,6 +72,7 @@ export function ManajemenOperatorView({
 }: ManajemenOperatorViewProps) {
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [jenjangFilter, setJenjangFilter] = useState<JenjangFilter>('ALL');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -77,6 +84,8 @@ export function ManajemenOperatorView({
     nama: '',
     email: '',
     peran: 'operator_sekolah' as UserRole,
+    schoolId: '',
+    jenjang: 'SD' as JenjangSekolah,
     npsn: defaultNpsn,
     namaSekolah: defaultSekolah,
     jabatan: 'Operator Sekolah',
@@ -104,16 +113,18 @@ export function ManajemenOperatorView({
     const q = query.trim().toLowerCase();
     return operators.filter((op) => {
       if (roleFilter !== 'all' && op.peran !== roleFilter) return false;
+      if (jenjangFilter !== 'ALL' && op.jenjang !== jenjangFilter) return false;
       if (!q) return true;
       return (
         op.nama.toLowerCase().includes(q) ||
         op.username.toLowerCase().includes(q) ||
         op.email.toLowerCase().includes(q) ||
         op.npsn.toLowerCase().includes(q) ||
+        (op.schoolId || '').toLowerCase().includes(q) ||
         (op.namaSekolah || '').toLowerCase().includes(q)
       );
     });
-  }, [operators, query, roleFilter]);
+  }, [operators, query, roleFilter, jenjangFilter]);
 
   const pagination = useTablePagination(filtered);
 
@@ -128,7 +139,11 @@ export function ManajemenOperatorView({
     setBusy(true);
     setError(null);
     try {
-      await createOperator(addForm);
+      await createOperator({
+        ...addForm,
+        schoolId: addForm.peran === 'admin_dinas' ? undefined : addForm.schoolId || undefined,
+        jenjang: addForm.peran === 'admin_dinas' ? undefined : addForm.jenjang,
+      });
       await onRefreshOperators();
       setAddOpen(false);
       setAddForm({
@@ -136,6 +151,8 @@ export function ManajemenOperatorView({
         nama: '',
         email: '',
         peran: 'operator_sekolah',
+        schoolId: '',
+        jenjang: 'SD',
         npsn: defaultNpsn,
         namaSekolah: defaultSekolah,
         jabatan: 'Operator Sekolah',
@@ -160,6 +177,8 @@ export function ManajemenOperatorView({
         nama: editing.nama,
         email: editing.email,
         peran: editing.peran,
+        schoolId: editing.peran === 'admin_dinas' ? undefined : editing.schoolId,
+        jenjang: editing.peran === 'admin_dinas' ? undefined : editing.jenjang,
         npsn: editing.npsn,
         namaSekolah: editing.namaSekolah,
         jabatan: editing.jabatan,
@@ -351,25 +370,44 @@ export function ManajemenOperatorView({
               setQuery(e.target.value);
               pagination.setPage(1);
             }}
-            placeholder="Cari nama, username, email, atau NPSN..."
+            placeholder="Cari nama, username, NPSN, atau ID sekolah..."
             className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
-        <select
-          value={roleFilter}
-          onChange={(e) => {
-            setRoleFilter(e.target.value as 'all' | UserRole);
-            pagination.setPage(1);
-          }}
-          className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 self-start"
-        >
-          <option value="all">Semua Peran ({operators.length})</option>
-          {ROLES.map((r) => (
-            <option key={r} value={r}>
-              {ROLE_LABELS[r]}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter Jenjang"
+            value={jenjangFilter}
+            onChange={(e) => {
+              setJenjangFilter(e.target.value as JenjangFilter);
+              pagination.setPage(1);
+            }}
+            className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+          >
+            <option value="ALL">Semua Jenjang</option>
+            {JENJANG_OPTIONS.map((j) => (
+              <option key={j} value={j}>
+                Jenjang {j}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter Peran"
+            value={roleFilter}
+            onChange={(e) => {
+              setRoleFilter(e.target.value as 'all' | UserRole);
+              pagination.setPage(1);
+            }}
+            className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+          >
+            <option value="all">Semua Peran ({operators.length})</option>
+            {ROLES.map((r) => (
+              <option key={r} value={r}>
+                {ROLE_LABELS[r]}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Operator Table */}
@@ -381,7 +419,7 @@ export function ManajemenOperatorView({
                 <th className="py-2.5 px-4 font-semibold">Operator &amp; Jabatan</th>
                 <th className="py-2.5 px-4 font-semibold">Username / Email</th>
                 <th className="py-2.5 px-4 font-semibold">Peran</th>
-                <th className="py-2.5 px-4 font-semibold">Sekolah / NPSN</th>
+                <th className="py-2.5 px-4 font-semibold">Sekolah / Jenjang / ID</th>
                 <th className="py-2.5 px-4 font-semibold">Login Terakhir</th>
                 <th className="py-2.5 px-4 font-semibold">Status</th>
                 {canManage && <th className="py-2.5 px-4 font-semibold text-right">Aksi</th>}
@@ -417,8 +455,18 @@ export function ManajemenOperatorView({
                       {ROLE_LABELS[op.peran]}
                     </td>
                     <td className="py-3 px-4">
-                      <div className="text-slate-800">{op.namaSekolah || '-'}</div>
-                      <div className="text-[11px] text-slate-500 font-mono">NPSN: {op.npsn || '-'}</div>
+                      <div className="flex items-center gap-1.5">
+                        {op.jenjang && (
+                          <span className="inline-block px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-blue-50 text-blue-800 rounded">
+                            {op.jenjang}
+                          </span>
+                        )}
+                        <span className="text-slate-800 font-medium">{op.namaSekolah || '-'}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                        NPSN: {op.npsn || '-'}
+                        {op.schoolId ? ` · ID: ${op.schoolId}` : ''}
+                      </div>
                     </td>
                     <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                       {formatDateTime(op.lastLoginAt)}
@@ -507,14 +555,14 @@ export function ManajemenOperatorView({
       {/* Add Operator Modal */}
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50" role="dialog" aria-modal="true">
-          <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-xl max-w-lg w-full shadow-xl">
+          <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900">Tambah Akun Operator Sekolah</h2>
               <button type="button" onClick={() => setAddOpen(false)} className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-6 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Username *</label>
                 <input required type="text" value={addForm.username} onChange={(e) => setAddForm({ ...addForm, username: e.target.value })} placeholder="operator.sdn01" className={`${inputClass} font-mono`} />
@@ -539,18 +587,103 @@ export function ManajemenOperatorView({
                   ))}
                 </select>
               </div>
+              {addForm.peran !== 'admin_dinas' && schools.length > 0 && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Hubungkan ke Sekolah Terdaftar (Opsional)
+                  </label>
+                  <select
+                    value={addForm.schoolId}
+                    onChange={(e) => {
+                      const chosen = schools.find((s) => s.schoolId === e.target.value);
+                      if (chosen) {
+                        setAddForm({
+                          ...addForm,
+                          schoolId: chosen.schoolId,
+                          jenjang: chosen.jenjang,
+                          npsn: chosen.npsn,
+                          namaSekolah: chosen.namaSekolah,
+                        });
+                      } else {
+                        setAddForm({ ...addForm, schoolId: '' });
+                      }
+                    }}
+                    className={inputClass}
+                  >
+                    <option value="">-- Buat Sekolah Baru (Otomatis dari NPSN / Nama) --</option>
+                    {schools.map((s) => (
+                      <option key={s.schoolId} value={s.schoolId}>
+                        [{s.jenjang}] {s.namaSekolah} · NPSN {s.npsn || '-'} ({s.schoolId})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Pilih sekolah yang sama agar akun Kepala Sekolah / Sarpras berbagi data milik sekolah tersebut.
+                  </p>
+                </div>
+              )}
+              {addForm.peran !== 'admin_dinas' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Jenjang *</label>
+                  <select
+                    value={addForm.jenjang}
+                    onChange={(e) =>
+                      setAddForm({ ...addForm, jenjang: e.target.value as JenjangSekolah })
+                    }
+                    className={inputClass}
+                  >
+                    {JENJANG_OPTIONS.map((j) => (
+                      <option key={j} value={j}>
+                        {j}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">NPSN</label>
-                <input type="text" value={addForm.npsn} onChange={(e) => setAddForm({ ...addForm, npsn: e.target.value })} className={`${inputClass} font-mono`} />
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  NPSN {addForm.peran !== 'admin_dinas' ? '*' : ''}
+                </label>
+                <input
+                  required={addForm.peran !== 'admin_dinas'}
+                  type="text"
+                  value={addForm.npsn}
+                  onChange={(e) => setAddForm({ ...addForm, npsn: e.target.value })}
+                  placeholder="8 digit NPSN"
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nama Satuan Pendidikan {addForm.peran !== 'admin_dinas' ? '*' : ''}
+                </label>
+                <input
+                  required={addForm.peran !== 'admin_dinas'}
+                  type="text"
+                  value={addForm.namaSekolah}
+                  onChange={(e) => setAddForm({ ...addForm, namaSekolah: e.target.value })}
+                  placeholder="Contoh: SDN 01 Harapan"
+                  className={inputClass}
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Jabatan</label>
                 <input type="text" value={addForm.jabatan} onChange={(e) => setAddForm({ ...addForm, jabatan: e.target.value })} className={inputClass} />
               </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Nama Satuan Pendidikan</label>
-                <input type="text" value={addForm.namaSekolah} onChange={(e) => setAddForm({ ...addForm, namaSekolah: e.target.value })} className={inputClass} />
-              </div>
+              {addForm.peran !== 'admin_dinas' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ID Sekolah (Relasi Data)
+                  </label>
+                  <input
+                    type="text"
+                    value={addForm.schoolId}
+                    onChange={(e) => setAddForm({ ...addForm, schoolId: e.target.value })}
+                    placeholder="Otomatis dari NPSN"
+                    className={`${inputClass} font-mono`}
+                  />
+                </div>
+              )}
             </div>
             <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-3">
               <button type="button" onClick={() => setAddOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer">
@@ -567,7 +700,7 @@ export function ManajemenOperatorView({
       {/* Edit Operator Modal */}
       {editing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50" role="dialog" aria-modal="true">
-          <form onSubmit={handleUpdate} className="bg-white border border-slate-200 rounded-xl max-w-lg w-full shadow-xl">
+          <form onSubmit={handleUpdate} className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900">
                 Ubah Pengguna <span className="font-mono text-blue-700">@{editing.username}</span>
@@ -576,7 +709,7 @@ export function ManajemenOperatorView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-6 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1">Nama Lengkap *</label>
                 <input required type="text" value={editing.nama} onChange={(e) => setEditing({ ...editing, nama: e.target.value })} className={inputClass} />
@@ -593,18 +726,49 @@ export function ManajemenOperatorView({
                   ))}
                 </select>
               </div>
+              {editing.peran !== 'admin_dinas' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Jenjang</label>
+                  <select
+                    value={editing.jenjang || 'SD'}
+                    onChange={(e) =>
+                      setEditing({ ...editing, jenjang: e.target.value as JenjangSekolah })
+                    }
+                    className={inputClass}
+                  >
+                    {JENJANG_OPTIONS.map((j) => (
+                      <option key={j} value={j}>
+                        {j}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">NPSN</label>
                 <input type="text" value={editing.npsn} onChange={(e) => setEditing({ ...editing, npsn: e.target.value })} className={`${inputClass} font-mono`} />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Jabatan</label>
-                <input type="text" value={editing.jabatan} onChange={(e) => setEditing({ ...editing, jabatan: e.target.value })} className={inputClass} />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1">Nama Satuan Pendidikan</label>
                 <input type="text" value={editing.namaSekolah || ''} onChange={(e) => setEditing({ ...editing, namaSekolah: e.target.value })} className={inputClass} />
               </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Jabatan</label>
+                <input type="text" value={editing.jabatan} onChange={(e) => setEditing({ ...editing, jabatan: e.target.value })} className={inputClass} />
+              </div>
+              {editing.peran !== 'admin_dinas' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ID Sekolah (Relasi Data)
+                  </label>
+                  <input
+                    type="text"
+                    value={editing.schoolId || ''}
+                    onChange={(e) => setEditing({ ...editing, schoolId: e.target.value })}
+                    className={`${inputClass} font-mono`}
+                  />
+                </div>
+              )}
             </div>
             <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-3">
               <button type="button" onClick={() => setEditing(null)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer">

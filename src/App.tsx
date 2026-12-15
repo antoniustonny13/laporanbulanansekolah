@@ -18,24 +18,33 @@ import {
   Settings,
   CheckCircle2,
   AlertCircle,
+  KeyRound,
+  Plus,
 } from 'lucide-react';
 import {
   BULAN_ID,
+  JENJANG_OPTIONS,
   ROLE_LABELS,
+  type JenjangFilter,
+  type JenjangSekolah,
   type MonthlyReportData,
   type MonthlyTrendPoint,
   type NavSection,
   type OperatorAccount,
+  type SchoolSummaryItem,
   type SheetSyncConfig,
   type SyncLogEntry,
   canEditSection,
   canViewSheetConnectionGuide,
+  canViewUserManagement,
   createEmptyReport,
   formatPeriodeLabel,
 } from './types/report';
 import {
   SessionExpiredError,
+  changeOwnPassword,
   copyReportFromMonth,
+  createSchool,
   getAuthStatus,
   getMonthlyReport,
   listOperators,
@@ -45,9 +54,15 @@ import {
   saveMonthlyReport,
 } from './services/apiClient';
 import { exportReportPdf } from './services/pdfExport';
+import { syncIdentitasToSuratPengantar } from './utils/reportDefaults';
+import {
+  resolveDefaultAdminSchoolId,
+  resolveOpenEntryAction,
+} from './utils/schoolScope';
 import { OperatorAuthScreen } from './components/OperatorAuthScreen';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { SheetSyncModal } from './components/SheetSyncModal';
+import { AdminFilterBar } from './components/AdminFilterBar';
 import { DashboardView } from './components/DashboardView';
 import { IdentitasSekolahView } from './components/IdentitasSekolahView';
 import { KeadaanSiswaView } from './components/KeadaanSiswaView';
@@ -90,6 +105,14 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Admin Jenjang & School filter state
+  const [adminJenjang, setAdminJenjang] = useState<JenjangFilter>('ALL');
+  const [adminSchoolId, setAdminSchoolId] = useState<string>('ALL');
+  const [scopeMode, setScopeMode] = useState<'single' | 'aggregate'>('single');
+  const [activeSchoolId, setActiveSchoolId] = useState<string | null>(null);
+  const [allSchools, setAllSchools] = useState<SchoolSummaryItem[]>([]);
+  const [filteredSchools, setFilteredSchools] = useState<SchoolSummaryItem[]>([]);
+
   // Report & operator state
   const [report, setReport] = useState<MonthlyReportData>(() =>
     createEmptyReport(getCurrentPeriode())
@@ -115,6 +138,25 @@ export default function App() {
   // Modals
   const [sheetSettingsOpen, setSheetSettingsOpen] = useState(false);
   const [pushConfirmOpen, setPushConfirmOpen] = useState(false);
+
+  // Admin: Add New School / Pick School for Data Entry modals
+  const [newSchoolModalOpen, setNewSchoolModalOpen] = useState(false);
+  const [newSchoolJenjang, setNewSchoolJenjang] = useState<JenjangSekolah>('SD');
+  const [newSchoolNama, setNewSchoolNama] = useState('');
+  const [newSchoolNpsn, setNewSchoolNpsn] = useState('');
+  const [newSchoolKepsek, setNewSchoolKepsek] = useState('');
+  const [newSchoolNipKepsek, setNewSchoolNipKepsek] = useState('');
+  const [newSchoolError, setNewSchoolError] = useState<string | null>(null);
+  const [isCreatingSchool, setIsCreatingSchool] = useState(false);
+  const [pickSchoolModalOpen, setPickSchoolModalOpen] = useState(false);
+
+  // Self password modal for school-level users (who don't see Manajemen Pengguna)
+  const [ownPassOpen, setOwnPassOpen] = useState(false);
+  const [ownCurrentPass, setOwnCurrentPass] = useState('');
+  const [ownNewPass, setOwnNewPass] = useState('');
+  const [ownConfirmPass, setOwnConfirmPass] = useState('');
+  const [ownPassError, setOwnPassError] = useState<string | null>(null);
+  const [isSavingPass, setIsSavingPass] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -146,59 +188,116 @@ export default function App() {
   }, [refreshAuthStatus]);
 
   const loadWorkspaceData = useCallback(
-    async (targetPeriode: string) => {
+    async (
+      targetPeriode: string,
+      opts?: {
+        user?: OperatorAccount | null;
+        jenjang?: JenjangFilter;
+        schoolId?: string;
+      }
+    ) => {
+      const effectiveUser = opts?.user !== undefined ? opts.user : currentUser;
+      const isAdminUser = effectiveUser ? canViewUserManagement(effectiveUser.peran) : false;
+      const targetJenjang = opts?.jenjang ?? adminJenjang;
+      const targetSchoolId = opts?.schoolId ?? adminSchoolId;
+
       setIsLoadingData(true);
       setWorkspaceError(null);
       try {
-        const [bundle, ops] = await Promise.all([
-          getMonthlyReport(targetPeriode),
-          listOperators(),
-        ]);
+        const bundlePromise = getMonthlyReport(
+          targetPeriode,
+          isAdminUser ? { jenjang: targetJenjang, schoolId: targetSchoolId } : undefined
+        );
+        const opsPromise = isAdminUser ? listOperators() : Promise.resolve<OperatorAccount[]>([]);
+
+        const [bundle, ops] = await Promise.all([bundlePromise, opsPromise]);
         setReport(bundle.report);
         setMonthlyTrends(bundle.monthlyTrends);
         setAvailablePeriods(bundle.availablePeriods);
         setSyncLogs(bundle.syncLogs);
         setSheetConfig(bundle.sheetConfig);
-        setOperators(ops);
+        setScopeMode(bundle.scopeMode || 'single');
+        setActiveSchoolId(bundle.activeSchoolId ?? null);
+        setAllSchools(bundle.schools || []);
+        setFilteredSchools(bundle.filteredSchools || []);
+        if (isAdminUser) {
+          setOperators(ops);
+        } else {
+          setOperators([]);
+        }
         setHasUnsavedChanges(false);
+        return bundle;
       } catch (err: any) {
         if (err instanceof SessionExpiredError) {
           handleSessionExpired(err.message);
         } else {
           setWorkspaceError(err?.message || 'Gagal memuat data laporan bulanan.');
         }
+        return null;
       } finally {
         setIsLoadingData(false);
       }
     },
-    [handleSessionExpired]
+    [currentUser, adminJenjang, adminSchoolId, handleSessionExpired]
   );
 
   const refreshOperators = useCallback(async () => {
+    if (!currentUser || !canViewUserManagement(currentUser.peran)) return;
     try {
-      const ops = await listOperators();
+      const [ops, bundle] = await Promise.all([
+        listOperators(),
+        getMonthlyReport(periode, { jenjang: adminJenjang, schoolId: adminSchoolId }),
+      ]);
       setOperators(ops);
-      if (currentUser) {
-        const updatedSelf = ops.find((o) => o.id === currentUser.id);
-        if (updatedSelf) setCurrentUser(updatedSelf);
-      }
+      setAllSchools(bundle.schools || []);
+      setFilteredSchools(bundle.filteredSchools || []);
+      const updatedSelf = ops.find((o) => o.id === currentUser.id);
+      if (updatedSelf) setCurrentUser(updatedSelf);
     } catch (err: any) {
       if (err instanceof SessionExpiredError) {
         handleSessionExpired(err.message);
       }
     }
-  }, [currentUser, handleSessionExpired]);
+  }, [currentUser, periode, adminJenjang, adminSchoolId, handleSessionExpired]);
 
   const handleAuthenticated = async (user: OperatorAccount) => {
+    const isAdminUser = canViewUserManagement(user.peran);
+    const initialJenjang: JenjangFilter = 'ALL';
+    const initialSchoolId = isAdminUser ? 'ALL' : user.schoolId || 'ALL';
     setCurrentUser(user);
     setAuthNotice(null);
     setNeedsSetup(false);
-    await loadWorkspaceData(periode);
+    setActiveSection('dashboard');
+    setAdminJenjang(initialJenjang);
+    setAdminSchoolId(initialSchoolId);
+    const bundle = await loadWorkspaceData(periode, {
+      user,
+      jenjang: initialJenjang,
+      schoolId: initialSchoolId,
+    });
+    if (isAdminUser && bundle) {
+      const defaultSchoolId = resolveDefaultAdminSchoolId(bundle.schools || []);
+      if (defaultSchoolId !== 'ALL') {
+        setAdminSchoolId(defaultSchoolId);
+        await loadWorkspaceData(periode, {
+          user,
+          jenjang: initialJenjang,
+          schoolId: defaultSchoolId,
+        });
+      }
+    }
   };
 
   const handleLogout = async () => {
     await logoutOperator();
     setCurrentUser(null);
+    setOperators([]);
+    setAllSchools([]);
+    setFilteredSchools([]);
+    setAdminJenjang('ALL');
+    setAdminSchoolId('ALL');
+    setActiveSchoolId(null);
+    setScopeMode('single');
     setHasUnsavedChanges(false);
     setActiveSection('dashboard');
     await refreshAuthStatus();
@@ -211,11 +310,95 @@ export default function App() {
     }
   };
 
+  const handleChangeAdminJenjang = async (nextJenjang: JenjangFilter) => {
+    setAdminJenjang(nextJenjang);
+    // Keep selected school only if it matches the newly chosen Jenjang; otherwise return to aggregate
+    let nextSchool = adminSchoolId;
+    if (nextSchool !== 'ALL' && nextJenjang !== 'ALL') {
+      const match = allSchools.find((s) => s.schoolId === nextSchool);
+      if (!match || match.jenjang !== nextJenjang) {
+        nextSchool = 'ALL';
+      }
+    }
+    setAdminSchoolId(nextSchool);
+    await loadWorkspaceData(periode, { jenjang: nextJenjang, schoolId: nextSchool });
+  };
+
+  const handleChangeAdminSchool = async (nextSchoolId: string) => {
+    setAdminSchoolId(nextSchoolId);
+    await loadWorkspaceData(periode, { jenjang: adminJenjang, schoolId: nextSchoolId });
+  };
+
+  const openNewSchoolModal = () => {
+    setNewSchoolError(null);
+    setNewSchoolJenjang(adminJenjang === 'ALL' ? 'SD' : adminJenjang);
+    setNewSchoolNama('');
+    setNewSchoolNpsn('');
+    setNewSchoolKepsek('');
+    setNewSchoolNipKepsek('');
+    setNewSchoolModalOpen(true);
+  };
+
+  const handleOpenDataEntry = () => {
+    const candidates = filteredSchools.length > 0 ? filteredSchools : allSchools;
+    const action = resolveOpenEntryAction(candidates);
+    if (action.type === 'select') {
+      void handleChangeAdminSchool(action.schoolId);
+      showToast('Mode pengisian data dibuka. Anda kini dapat menambah dan mengubah data.');
+    } else if (action.type === 'pick') {
+      setPickSchoolModalOpen(true);
+    } else {
+      openNewSchoolModal();
+    }
+  };
+
+  const handleCreateSchoolSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNewSchoolError(null);
+    if (newSchoolNama.trim().length < 2) {
+      setNewSchoolError('Nama Satuan Pendidikan wajib diisi (minimal 2 karakter).');
+      return;
+    }
+    setIsCreatingSchool(true);
+    try {
+      const res = await createSchool({
+        namaSekolah: newSchoolNama.trim(),
+        npsn: newSchoolNpsn.trim(),
+        jenjang: newSchoolJenjang,
+        namaKepalaSekolah: newSchoolKepsek.trim() || undefined,
+        nipKepalaSekolah: newSchoolNipKepsek.trim() || undefined,
+        periode,
+      });
+      const nextJenjang: JenjangFilter =
+        adminJenjang !== 'ALL' && adminJenjang !== newSchoolJenjang ? 'ALL' : adminJenjang;
+      setAdminJenjang(nextJenjang);
+      setAdminSchoolId(res.schoolId);
+      setNewSchoolModalOpen(false);
+      await loadWorkspaceData(periode, { jenjang: nextJenjang, schoolId: res.schoolId });
+      showToast(
+        `Sekolah "${res.school.namaSekolah}" berhasil ditambahkan. Mode pengisian data kini aktif.`
+      );
+    } catch (err: any) {
+      if (err instanceof SessionExpiredError) {
+        setNewSchoolModalOpen(false);
+        handleSessionExpired(err.message);
+      } else {
+        setNewSchoolError(err?.message || 'Gagal menambahkan satuan pendidikan.');
+      }
+    } finally {
+      setIsCreatingSchool(false);
+    }
+  };
+
   const handleSaveReport = async (): Promise<boolean> => {
+    if (scopeMode === 'aggregate') {
+      setWorkspaceError('Pilih satu sekolah terlebih dahulu untuk menyimpan perubahan data.');
+      return false;
+    }
     setIsSaving(true);
     setWorkspaceError(null);
     try {
-      const res = await saveMonthlyReport(periode, report);
+      const res = await saveMonthlyReport(periode, report, activeSchoolId || undefined);
       setReport(res.report);
       setMonthlyTrends(res.monthlyTrends);
       setAvailablePeriods(res.availablePeriods);
@@ -235,6 +418,10 @@ export default function App() {
   };
 
   const handlePullFromSheet = async () => {
+    if (scopeMode === 'aggregate') {
+      setWorkspaceError('Pilih satu sekolah terlebih dahulu untuk menarik data Google Sheets.');
+      return;
+    }
     if (!sheetConfig.webAppUrl) {
       setSheetSettingsOpen(true);
       return;
@@ -242,7 +429,7 @@ export default function App() {
     setIsSyncingSheet(true);
     setWorkspaceError(null);
     try {
-      const bundle = await pullFromGoogleSheet(periode);
+      const bundle = await pullFromGoogleSheet(periode, activeSchoolId || undefined);
       setReport(bundle.report);
       setMonthlyTrends(bundle.monthlyTrends);
       setAvailablePeriods(bundle.availablePeriods);
@@ -262,6 +449,10 @@ export default function App() {
   };
 
   const handleRequestPush = () => {
+    if (scopeMode === 'aggregate') {
+      setWorkspaceError('Pilih satu sekolah terlebih dahulu untuk mengirim data ke Google Sheets.');
+      return;
+    }
     if (!sheetConfig.webAppUrl) {
       setSheetSettingsOpen(true);
       return;
@@ -273,7 +464,6 @@ export default function App() {
     setIsSyncingSheet(true);
     setWorkspaceError(null);
     try {
-      // Save latest local changes to server before pushing to Google Sheets
       if (hasUnsavedChanges) {
         const ok = await handleSaveReport();
         if (!ok) {
@@ -281,7 +471,7 @@ export default function App() {
           return;
         }
       }
-      const res = await pushToGoogleSheet(periode);
+      const res = await pushToGoogleSheet(periode, activeSchoolId || undefined);
       setSyncLogs(res.syncLogs);
       setPushConfirmOpen(false);
       showToast(`Data ${formatPeriodeLabel(periode)} berhasil dikirim ke Google Sheets.`);
@@ -298,10 +488,11 @@ export default function App() {
   };
 
   const handleCopyFromPreviousMonth = async (sourcePeriode: string) => {
+    if (scopeMode === 'aggregate') return;
     setIsSaving(true);
     setWorkspaceError(null);
     try {
-      const res = await copyReportFromMonth(periode, sourcePeriode);
+      const res = await copyReportFromMonth(periode, sourcePeriode, activeSchoolId || undefined);
       setReport(res.report);
       setMonthlyTrends(res.monthlyTrends);
       setAvailablePeriods(res.availablePeriods);
@@ -320,7 +511,30 @@ export default function App() {
     }
   };
 
+  const handleSubmitOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOwnPassError(null);
+    if (ownNewPass !== ownConfirmPass) {
+      setOwnPassError('Konfirmasi kata sandi baru tidak cocok.');
+      return;
+    }
+    setIsSavingPass(true);
+    try {
+      await changeOwnPassword(ownCurrentPass, ownNewPass);
+      setOwnPassOpen(false);
+      setOwnCurrentPass('');
+      setOwnNewPass('');
+      setOwnConfirmPass('');
+      showToast('Kata sandi akun Anda berhasil diperbarui.');
+    } catch (err: any) {
+      setOwnPassError(err?.message || 'Gagal mengubah kata sandi.');
+    } finally {
+      setIsSavingPass(false);
+    }
+  };
+
   const updateReport = (updater: (prev: MonthlyReportData) => MonthlyReportData) => {
+    if (scopeMode === 'aggregate') return;
     setReport((prev) => updater(prev));
     setHasUnsavedChanges(true);
   };
@@ -348,17 +562,28 @@ export default function App() {
   }
 
   const currentRole = currentUser.peran;
+  const isAdmin = canViewUserManagement(currentRole);
+  const isAggregateView = isAdmin && scopeMode === 'aggregate';
+
+  // Hide Manajemen Pengguna for Operator Sekolah, Kepala Sekolah, and Operator Sarpras
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => item.id !== 'operator' || isAdmin
+  );
+  const effectiveSection: NavSection =
+    activeSection === 'operator' && !isAdmin ? 'dashboard' : activeSection;
+
   const [selectedYear, selectedMonth] = periode.split('-');
   const currentYear = new Date().getFullYear();
   const yearOptions = [currentYear - 2, currentYear - 1, currentYear, currentYear + 1];
-  const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
+  const activeNavMeta = visibleNavItems.find((n) => n.id === effectiveSection) ?? visibleNavItems[0];
   const canConfigureSheet =
-    currentRole === 'admin_dinas' || currentRole === 'operator_sekolah';
+    !isAggregateView && (currentRole === 'admin_dinas' || currentRole === 'operator_sekolah');
   const canPushAny =
-    currentRole === 'admin_dinas' ||
-    currentRole === 'operator_sekolah' ||
-    currentRole === 'kepala_sekolah' ||
-    currentRole === 'operator_sarpras';
+    !isAggregateView &&
+    (currentRole === 'admin_dinas' ||
+      currentRole === 'operator_sekolah' ||
+      currentRole === 'kepala_sekolah' ||
+      currentRole === 'operator_sarpras');
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -428,13 +653,14 @@ export default function App() {
 
         {/* Navigation Links */}
         <nav className="flex-1 overflow-y-auto p-3 space-y-0.5">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
-            const isActive = activeSection === item.id;
+            const isActive = effectiveSection === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
+                data-testid={`nav-${item.id}`}
                 onClick={() => {
                   setActiveSection(item.id);
                   setMobileMenuOpen(false);
@@ -472,25 +698,49 @@ export default function App() {
             <p className="text-[11px] text-blue-700 font-medium truncate">
               {ROLE_LABELS[currentRole]}
             </p>
+            {!isAdmin && (currentUser.namaSekolah || currentUser.schoolId) && (
+              <p className="text-[11px] text-slate-600 truncate mt-0.5" title={currentUser.namaSekolah}>
+                {currentUser.jenjang ? `[${currentUser.jenjang}] ` : ''}
+                {currentUser.namaSekolah || currentUser.schoolId}
+              </p>
+            )}
             <p className="text-[11px] text-slate-500 font-mono truncate">@{currentUser.username}</p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSheetSettingsOpen(true)}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap cursor-pointer"
-            >
-              <Settings className="w-3 h-3" />
-              Atur Sheet
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap cursor-pointer"
-            >
-              <LogOut className="w-3 h-3" />
-              Keluar
-            </button>
+          <div className="space-y-1.5">
+            {!isAggregateView && (
+              <button
+                type="button"
+                onClick={() => setSheetSettingsOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap cursor-pointer"
+              >
+                <Settings className="w-3 h-3" />
+                Atur Koneksi Sheet
+              </button>
+            )}
+            <div className={`grid gap-1.5 ${!isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {!isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOwnPassError(null);
+                    setOwnPassOpen(true);
+                  }}
+                  title="Ubah Kata Sandi"
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap cursor-pointer"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  Ubah Sandi
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="w-3 h-3" />
+                Keluar
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -509,8 +759,12 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-              <span className="text-slate-500 hidden sm:inline truncate max-w-[180px]">
-                {report.identitas.namaSekolah || sheetConfig.spreadsheetTitle}
+              <span className="text-slate-500 hidden sm:inline truncate max-w-[210px]">
+                {isAggregateView
+                  ? adminJenjang === 'ALL'
+                    ? 'Semua Jenjang'
+                    : `Jenjang ${adminJenjang}`
+                  : report.identitas.namaSekolah || sheetConfig.spreadsheetTitle}
               </span>
               <span className="text-slate-300 hidden sm:inline">/</span>
               <span className="font-semibold text-slate-900 truncate">
@@ -535,29 +789,47 @@ export default function App() {
                 <span>{isSaving ? 'Menyimpan...' : 'Simpan'}</span>
               </button>
             )}
-            <button
-              type="button"
-              disabled={isSyncingSheet}
-              onClick={handlePullFromSheet}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Tarik Sheet</span>
-            </button>
-            <button
-              type="button"
-              disabled={isSyncingSheet || !canPushAny}
-              onClick={handleRequestPush}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
-            >
-              <UploadCloud className="w-3.5 h-3.5" />
-              <span>Kirim ke Sheet</span>
-            </button>
+            {!isAggregateView && (
+              <>
+                <button
+                  type="button"
+                  disabled={isSyncingSheet}
+                  onClick={handlePullFromSheet}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Tarik Sheet</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isSyncingSheet || !canPushAny}
+                  onClick={handleRequestPush}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                >
+                  <UploadCloud className="w-3.5 h-3.5" />
+                  <span>Kirim ke Sheet</span>
+                </button>
+              </>
+            )}
           </div>
         </header>
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto space-y-5">
+          {/* Persistent Admin Jenjang & School Filter Bar across all data items A-U */}
+          {isAdmin && effectiveSection !== 'operator' && (
+            <AdminFilterBar
+              activeJenjang={adminJenjang}
+              activeSchoolId={adminSchoolId}
+              allSchools={allSchools}
+              filteredSchools={filteredSchools}
+              onChangeJenjang={handleChangeAdminJenjang}
+              onChangeSchool={handleChangeAdminSchool}
+              onOpenNewSchool={openNewSchoolModal}
+              onOpenDataEntry={handleOpenDataEntry}
+            />
+          )}
+
           {toast && (
             <div
               role="status"
@@ -611,7 +883,7 @@ export default function App() {
             </div>
           ) : (
             <>
-              {activeSection === 'dashboard' && (
+              {effectiveSection === 'dashboard' && (
                 <DashboardView
                   report={report}
                   sheetConfig={sheetConfig}
@@ -621,6 +893,11 @@ export default function App() {
                   hasUnsavedChanges={hasUnsavedChanges}
                   isSyncing={isSyncingSheet}
                   canPush={canPushAny}
+                  isAdmin={isAdmin}
+                  isAggregateView={isAggregateView}
+                  activeJenjang={adminJenjang}
+                  filteredSchools={filteredSchools}
+                  onSelectSchool={isAdmin ? handleChangeAdminSchool : undefined}
                   onPull={handlePullFromSheet}
                   onRequestPush={handleRequestPush}
                   onOpenSheetSettings={() => setSheetSettingsOpen(true)}
@@ -630,22 +907,40 @@ export default function App() {
                 />
               )}
 
-              {activeSection === 'identitas' && (
+              {effectiveSection === 'identitas' && (
                 <IdentitasSekolahView
                   data={report.identitas}
-                  canEdit={canEditSection(currentRole, 'identitas')}
-                  onChange={(identitas) => updateReport((prev) => ({ ...prev, identitas }))}
+                  canEdit={canEditSection(currentRole, 'identitas') && !isAggregateView}
+                  isAggregateView={isAggregateView}
+                  activeJenjang={adminJenjang}
+                  filteredSchools={filteredSchools}
+                  onSelectSchool={isAdmin ? handleChangeAdminSchool : undefined}
+                  onOpenNewSchool={isAdmin ? openNewSchoolModal : undefined}
+                  onChange={(identitas) =>
+                    updateReport((prev) => ({
+                      ...prev,
+                      identitas,
+                      suratPengantar: syncIdentitasToSuratPengantar(
+                        prev.identitas,
+                        identitas,
+                        prev.suratPengantar
+                      ),
+                    }))
+                  }
                   onExportPdf={() => exportReportPdf(report, 'B')}
                 />
               )}
 
-              {activeSection === 'siswa' && (
+              {effectiveSection === 'siswa' && (
                 <KeadaanSiswaView
                   siswaTingkat={report.siswaTingkat}
                   siswaAgama={report.siswaAgama}
                   siswaOap={report.siswaOap}
                   siswaDoMengulang={report.siswaDoMengulang}
-                  canEdit={canEditSection(currentRole, 'siswa')}
+                  jenjang={report.identitas.jenjang}
+                  canEdit={canEditSection(currentRole, 'siswa') && !isAggregateView}
+                  isAggregateView={isAggregateView}
+                  onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
                   onChangeTingkat={(siswaTingkat) =>
                     updateReport((prev) => ({ ...prev, siswaTingkat }))
                   }
@@ -660,29 +955,40 @@ export default function App() {
                 />
               )}
 
-              {activeSection === 'guru' && (
+              {effectiveSection === 'guru' && (
                 <KeadaanGuruView
                   rows={report.guru}
-                  canEdit={canEditSection(currentRole, 'guru')}
+                  canEdit={canEditSection(currentRole, 'guru') && !isAggregateView}
+                  isAggregateView={isAggregateView}
+                  onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
                   onChange={(guru) => updateReport((prev) => ({ ...prev, guru }))}
                   onExportPdf={() => exportReportPdf(report, 'D')}
                 />
               )}
 
-              {activeSection === 'tendik' && (
+              {effectiveSection === 'tendik' && (
                 <KeadaanTendikView
                   rows={report.tendik}
-                  canEdit={canEditSection(currentRole, 'tendik')}
+                  registeredOperatorName={
+                    report.identitas.namaOperator ||
+                    (currentRole === 'operator_sekolah' ? currentUser.nama : '')
+                  }
+                  canEdit={canEditSection(currentRole, 'tendik') && !isAggregateView}
+                  isAggregateView={isAggregateView}
+                  onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
                   onChange={(tendik) => updateReport((prev) => ({ ...prev, tendik }))}
                   onExportPdf={() => exportReportPdf(report, 'E')}
                 />
               )}
 
-              {activeSection === 'sapras' && (
+              {effectiveSection === 'sapras' && (
                 <KeadaanSaprasView
                   ruangan={report.saprasRuangan}
                   sarana={report.saprasSarana}
-                  canEdit={canEditSection(currentRole, 'sapras')}
+                  jenjang={report.identitas.jenjang}
+                  canEdit={canEditSection(currentRole, 'sapras') && !isAggregateView}
+                  isAggregateView={isAggregateView}
+                  onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
                   onChangeRuangan={(saprasRuangan) =>
                     updateReport((prev) => ({ ...prev, saprasRuangan }))
                   }
@@ -693,10 +999,15 @@ export default function App() {
                 />
               )}
 
-              {activeSection === 'surat' && (
+              {effectiveSection === 'surat' && (
                 <SuratPengantarView
                   report={report}
-                  canEdit={canEditSection(currentRole, 'surat')}
+                  canEdit={canEditSection(currentRole, 'surat') && !isAggregateView}
+                  isAggregateView={isAggregateView}
+                  activeJenjang={adminJenjang}
+                  filteredSchools={filteredSchools}
+                  onSelectSchool={isAdmin ? handleChangeAdminSchool : undefined}
+                  onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
                   onChange={(suratPengantar) =>
                     updateReport((prev) => ({ ...prev, suratPengantar }))
                   }
@@ -704,11 +1015,20 @@ export default function App() {
                 />
               )}
 
-              {activeSection === 'unduhan' && <PusatUnduhanView report={report} />}
+              {effectiveSection === 'unduhan' && (
+                <PusatUnduhanView
+                  report={report}
+                  isAggregateView={isAggregateView}
+                  activeJenjang={adminJenjang}
+                  filteredSchools={filteredSchools}
+                  onSelectSchool={isAdmin ? handleChangeAdminSchool : undefined}
+                />
+              )}
 
-              {activeSection === 'operator' && (
+              {effectiveSection === 'operator' && isAdmin && (
                 <ManajemenOperatorView
                   operators={operators}
+                  schools={allSchools}
                   currentUser={currentUser}
                   defaultNpsn={report.identitas.npsn}
                   defaultSekolah={report.identitas.namaSekolah}
@@ -727,12 +1047,314 @@ export default function App() {
         config={sheetConfig}
         canConfigure={canConfigureSheet}
         showConnectionGuide={canViewSheetConnectionGuide(currentRole)}
+        schoolId={activeSchoolId || undefined}
         onSaved={(next) => {
           setSheetConfig(next);
           showToast('Konfigurasi koneksi Google Sheets berhasil disimpan.');
         }}
         onClose={() => setSheetSettingsOpen(false)}
       />
+
+      {/* Change Own Password Modal for non-admin school roles */}
+      {ownPassOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSubmitOwnPassword}
+            className="bg-white border border-slate-200 rounded-xl max-w-md w-full shadow-xl"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">Ubah Kata Sandi Akun Saya</h2>
+              <button
+                type="button"
+                onClick={() => setOwnPassOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {ownPassError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                >
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{ownPassError}</span>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Kata Sandi Saat Ini *
+                </label>
+                <input
+                  required
+                  type="password"
+                  value={ownCurrentPass}
+                  onChange={(e) => setOwnCurrentPass(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Kata Sandi Baru *
+                </label>
+                <input
+                  required
+                  minLength={6}
+                  type="password"
+                  value={ownNewPass}
+                  onChange={(e) => setOwnNewPass(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Konfirmasi Kata Sandi Baru *
+                </label>
+                <input
+                  required
+                  minLength={6}
+                  type="password"
+                  value={ownConfirmPass}
+                  onChange={(e) => setOwnConfirmPass(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setOwnPassOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingPass}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-60 cursor-pointer"
+              >
+                {isSavingPass ? 'Menyimpan...' : 'Simpan Sandi Baru'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin: Pick School Modal to unlock Data Entry */}
+      {pickSchoolModalOpen && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-xl">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Pilih Sekolah untuk Pengisian Data
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pilih salah satu satuan pendidikan untuk membuka mode input data laporan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickSchoolModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto divide-y divide-slate-100">
+              {(filteredSchools.length > 0 ? filteredSchools : allSchools).map((s) => (
+                <div
+                  key={s.schoolId}
+                  className="py-3 px-2 flex items-center justify-between gap-3 hover:bg-slate-50 rounded-lg"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-blue-50 text-blue-800 rounded">
+                        {s.jenjang}
+                      </span>
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        {s.namaSekolah}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      NPSN: {s.npsn || '-'} · ID: {s.schoolId}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickSchoolModalOpen(false);
+                      void handleChangeAdminSchool(s.schoolId);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Pilih &amp; Isi Data
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPickSchoolModalOpen(false);
+                  openNewSchoolModal();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Sekolah Baru
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickSchoolModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin: Create New School Modal */}
+      {newSchoolModalOpen && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleCreateSchoolSubmit}
+            className="bg-white border border-slate-200 rounded-xl max-w-md w-full shadow-xl"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Tambah Satuan Pendidikan &amp; Buka Pengisian
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sekolah baru akan langsung dipilih agar Anda bisa segera mengisi data laporan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewSchoolModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {newSchoolError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
+                >
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{newSchoolError}</span>
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Jenjang *
+                  </label>
+                  <select
+                    value={newSchoolJenjang}
+                    onChange={(e) => setNewSchoolJenjang(e.target.value as JenjangSekolah)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {JENJANG_OPTIONS.map((j) => (
+                      <option key={j} value={j}>
+                        {j}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    NPSN
+                  </label>
+                  <input
+                    type="text"
+                    value={newSchoolNpsn}
+                    onChange={(e) => setNewSchoolNpsn(e.target.value)}
+                    placeholder="Contoh: 60301111"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nama Satuan Pendidikan *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={newSchoolNama}
+                  onChange={(e) => setNewSchoolNama(e.target.value)}
+                  placeholder="Contoh: SD Negeri 01 Jayapura"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nama Kepala Sekolah
+                  </label>
+                  <input
+                    type="text"
+                    value={newSchoolKepsek}
+                    onChange={(e) => setNewSchoolKepsek(e.target.value)}
+                    placeholder="Opsional"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    NIP Kepala Sekolah
+                  </label>
+                  <input
+                    type="text"
+                    value={newSchoolNipKepsek}
+                    onChange={(e) => setNewSchoolNipKepsek(e.target.value)}
+                    placeholder="Opsional"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setNewSchoolModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isCreatingSchool}
+                data-testid="btn-submit-new-school"
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-60 cursor-pointer"
+              >
+                {isCreatingSchool ? 'Menyimpan...' : 'Simpan & Buka Pengisian'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Confirmation Dialog for Pushing Data to Google Sheets */}
       <ConfirmDialog

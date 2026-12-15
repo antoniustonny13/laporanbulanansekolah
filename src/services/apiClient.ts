@@ -1,7 +1,10 @@
 import {
+  type JenjangFilter,
+  type JenjangSekolah,
   type MonthlyReportData,
   type MonthlyTrendPoint,
   type OperatorAccount,
+  type SchoolSummaryItem,
   type SheetSyncConfig,
   type SyncLogEntry,
   type UserRole,
@@ -111,7 +114,7 @@ export async function changeOwnPassword(
   });
 }
 
-// --- Operator User Management ---
+// --- Operator User Management (Admin Dinas only) ---
 export async function listOperators(): Promise<OperatorAccount[]> {
   const res = await apiFetch<{ operators: OperatorAccount[] }>('/api/users');
   return res.operators;
@@ -122,6 +125,8 @@ export async function createOperator(payload: {
   email: string;
   nama: string;
   peran: UserRole;
+  schoolId?: string;
+  jenjang?: JenjangSekolah;
   npsn: string;
   namaSekolah: string;
   jabatan: string;
@@ -139,10 +144,13 @@ export async function updateOperator(
   id: string,
   payload: Partial<Omit<OperatorAccount, 'id' | 'username'>>
 ): Promise<OperatorAccount> {
-  const res = await apiFetch<{ operator: OperatorAccount }>(`/api/users/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  });
+  const res = await apiFetch<{ operator: OperatorAccount }>(
+    `/api/users/${encodeURIComponent(id)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }
+  );
   return res.operator;
 }
 
@@ -157,22 +165,51 @@ export async function deleteOperator(id: string): Promise<void> {
   await apiFetch(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-// --- Monthly Reports ---
+export async function createSchool(payload: {
+  namaSekolah: string;
+  npsn: string;
+  jenjang: JenjangSekolah;
+  namaKepalaSekolah?: string;
+  nipKepalaSekolah?: string;
+  periode?: string;
+}): Promise<{ schoolId: string; school: SchoolSummaryItem }> {
+  return apiFetch<{ schoolId: string; school: SchoolSummaryItem }>('/api/schools', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// --- Monthly Reports (Scoped by schoolId + Admin Jenjang filter) ---
 export interface ReportBundleResponse {
   report: MonthlyReportData;
   monthlyTrends: MonthlyTrendPoint[];
   availablePeriods: string[];
   syncLogs: SyncLogEntry[];
   sheetConfig: SheetSyncConfig;
+  scopeMode: 'single' | 'aggregate';
+  activeSchoolId: string;
+  activeJenjang: JenjangFilter;
+  schools: SchoolSummaryItem[];
+  filteredSchools: SchoolSummaryItem[];
 }
 
-export async function getMonthlyReport(periode: string): Promise<ReportBundleResponse> {
-  return apiFetch<ReportBundleResponse>(`/api/reports/${encodeURIComponent(periode)}`);
+export async function getMonthlyReport(
+  periode: string,
+  options?: { schoolId?: string; jenjang?: JenjangFilter }
+): Promise<ReportBundleResponse> {
+  const params = new URLSearchParams();
+  if (options?.schoolId) params.set('schoolId', options.schoolId);
+  if (options?.jenjang) params.set('jenjang', options.jenjang);
+  const qs = params.toString();
+  return apiFetch<ReportBundleResponse>(
+    `/api/reports/${encodeURIComponent(periode)}${qs ? `?${qs}` : ''}`
+  );
 }
 
 export async function saveMonthlyReport(
   periode: string,
-  report: MonthlyReportData
+  report: MonthlyReportData,
+  schoolId?: string
 ): Promise<{
   report: MonthlyReportData;
   monthlyTrends: MonthlyTrendPoint[];
@@ -180,13 +217,14 @@ export async function saveMonthlyReport(
 }> {
   return apiFetch(`/api/reports/${encodeURIComponent(periode)}`, {
     method: 'PUT',
-    body: JSON.stringify({ report }),
+    body: JSON.stringify({ report, schoolId }),
   });
 }
 
 export async function copyReportFromMonth(
   targetPeriode: string,
-  sourcePeriode: string
+  sourcePeriode: string,
+  schoolId?: string
 ): Promise<{
   report: MonthlyReportData;
   monthlyTrends: MonthlyTrendPoint[];
@@ -194,7 +232,7 @@ export async function copyReportFromMonth(
 }> {
   return apiFetch(`/api/reports/${encodeURIComponent(targetPeriode)}/copy-from`, {
     method: 'POST',
-    body: JSON.stringify({ sourcePeriode }),
+    body: JSON.stringify({ sourcePeriode, schoolId }),
   });
 }
 
@@ -203,6 +241,7 @@ export async function saveSheetConfig(config: {
   webAppUrl: string;
   spreadsheetUrl: string;
   spreadsheetTitle: string;
+  schoolId?: string;
 }): Promise<SheetSyncConfig> {
   const res = await apiFetch<{ sheetConfig: SheetSyncConfig }>('/api/sheets/config', {
     method: 'PUT',
@@ -211,23 +250,24 @@ export async function saveSheetConfig(config: {
   return res.sheetConfig;
 }
 
-export async function pullFromGoogleSheet(periode: string): Promise<ReportBundleResponse> {
+export async function pullFromGoogleSheet(
+  periode: string,
+  schoolId?: string
+): Promise<ReportBundleResponse> {
   return apiFetch<ReportBundleResponse>('/api/sheets/pull', {
     method: 'POST',
-    body: JSON.stringify({ periode }),
+    body: JSON.stringify({ periode, schoolId }),
   });
 }
 
 export async function pushToGoogleSheet(
-  periode: string
+  periode: string,
+  schoolId?: string
 ): Promise<{ ok: boolean; logEntry: SyncLogEntry; syncLogs: SyncLogEntry[] }> {
   return apiFetch('/api/sheets/push', {
     method: 'POST',
-    body: JSON.stringify({ periode }),
+    body: JSON.stringify({ periode, schoolId }),
   });
 }
 
-export {
-  APPS_SCRIPT_TEMPLATE,
-  buildAppsScriptTemplate,
-} from '../utils/appsScriptTemplate';
+export { APPS_SCRIPT_TEMPLATE, buildAppsScriptTemplate } from '../utils/appsScriptTemplate';

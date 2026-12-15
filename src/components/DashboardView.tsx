@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import {
   BarChart,
   Bar,
@@ -18,16 +19,23 @@ import {
   FileDown,
   Copy,
   Settings,
+  Search,
+  Eye,
+  CheckCircle2,
+  ArrowRight,
 } from 'lucide-react';
 import {
+  type JenjangFilter,
   type MonthlyReportData,
   type MonthlyTrendPoint,
   type NavSection,
+  type SchoolSummaryItem,
   type SheetSyncConfig,
   type SyncLogEntry,
   calcSiswaTingkatTotals,
   formatPeriodeLabel,
 } from '../types/report';
+import { toNum } from '../utils/numericInput';
 import { TablePagination, useTablePagination } from './TablePagination';
 
 interface DashboardViewProps {
@@ -39,6 +47,11 @@ interface DashboardViewProps {
   hasUnsavedChanges: boolean;
   isSyncing: boolean;
   canPush: boolean;
+  isAdmin?: boolean;
+  isAggregateView?: boolean;
+  activeJenjang?: JenjangFilter;
+  filteredSchools?: SchoolSummaryItem[];
+  onSelectSchool?: (schoolId: string) => void;
   onPull: () => void;
   onRequestPush: () => void;
   onOpenSheetSettings: () => void;
@@ -76,6 +89,11 @@ export function DashboardView({
   hasUnsavedChanges,
   isSyncing,
   canPush,
+  isAdmin = false,
+  isAggregateView = false,
+  activeJenjang = 'ALL',
+  filteredSchools = [],
+  onSelectSchool,
   onPull,
   onRequestPush,
   onOpenSheetSettings,
@@ -83,13 +101,27 @@ export function DashboardView({
   onExportFullPdf,
   onCopyFromPreviousMonth,
 }: DashboardViewProps) {
+  const [schoolSearch, setSchoolSearch] = useState('');
   const syncPagination = useTablePagination(syncLogs);
+
+  const visibleSchools = useMemo(() => {
+    const q = schoolSearch.trim().toLowerCase();
+    if (!q) return filteredSchools;
+    return filteredSchools.filter(
+      (s) =>
+        s.namaSekolah.toLowerCase().includes(q) ||
+        s.npsn.toLowerCase().includes(q) ||
+        s.schoolId.toLowerCase().includes(q) ||
+        s.jenjang.toLowerCase().includes(q)
+    );
+  }, [filteredSchools, schoolSearch]);
+  const schoolPagination = useTablePagination(visibleSchools);
 
   // Compute real live metrics from current report
   const siswaTotals = report.siswaTingkat.reduce(
     (acc, r) => {
       const t = calcSiswaTingkatTotals(r);
-      acc.rombel += r.jumlahRombel;
+      acc.rombel += toNum(r.jumlahRombel);
       acc.awal += t.awalTotal;
       acc.masuk += t.masukTotal;
       acc.keluar += t.keluarTotal;
@@ -102,17 +134,26 @@ export function DashboardView({
   );
 
   const guruTersertifikasi = report.guru.filter((g) => g.sertifikasi === 'Sudah').length;
-  const oapTotal = report.siswaOap.reduce((s, r) => s + r.lakiLaki + r.perempuan, 0);
-  const doTotal = report.siswaDoMengulang.reduce((s, r) => s + r.doL + r.doP, 0);
+  const oapTotal = report.siswaOap.reduce(
+    (s, r) => s + toNum(r.lakiLaki) + toNum(r.perempuan),
+    0
+  );
+  const doTotal = report.siswaDoMengulang.reduce(
+    (s, r) => s + toNum(r.doL) + toNum(r.doP),
+    0
+  );
   const mengulangTotal = report.siswaDoMengulang.reduce(
-    (s, r) => s + r.mengulangL + r.mengulangP,
+    (s, r) => s + toNum(r.mengulangL) + toNum(r.mengulangP),
     0
   );
 
   const kelasChartData = report.siswaTingkat.map((r) => {
     const t = calcSiswaTingkatTotals(r);
+    const label = isAggregateView && r._schoolName
+      ? `${r.kelas || '-'} (${r._schoolName.slice(0, 12)})`
+      : r.kelas || '-';
     return {
-      kelas: r.kelas || '-',
+      kelas: label,
       'Laki-laki': t.akhirL,
       Perempuan: t.akhirP,
       Total: t.akhirTotal,
@@ -121,11 +162,11 @@ export function DashboardView({
 
   const agamaTotals = report.siswaAgama.reduce(
     (acc, r) => {
-      acc.Islam += r.islamL + r.islamP;
-      acc.Protestan += r.protestanL + r.protestanP;
-      acc.Katolik += r.katolikL + r.katolikP;
-      acc.Hindu += r.hinduL + r.hinduP;
-      acc.Buddha += r.budhaL + r.budhaP;
+      acc.Islam += toNum(r.islamL) + toNum(r.islamP);
+      acc.Protestan += toNum(r.protestanL) + toNum(r.protestanP);
+      acc.Katolik += toNum(r.katolikL) + toNum(r.katolikP);
+      acc.Hindu += toNum(r.hinduL) + toNum(r.hinduP);
+      acc.Buddha += toNum(r.budhaL) + toNum(r.budhaP);
       return acc;
     },
     { Islam: 0, Protestan: 0, Katolik: 0, Hindu: 0, Buddha: 0 }
@@ -151,7 +192,7 @@ export function DashboardView({
   }));
 
   const ruangBaik = ruangKondisiMap.Baik;
-  const totalSaranaUnit = report.saprasSarana.reduce((s, r) => s + r.jumlah, 0);
+  const totalSaranaUnit = report.saprasSarana.reduce((s, r) => s + toNum(r.jumlah), 0);
   const lastSync = syncLogs[0] ?? null;
 
   const isCurrentPeriodEmpty =
@@ -171,28 +212,56 @@ export function DashboardView({
             Bagian A · Ringkasan Laporan Bulanan · {formatPeriodeLabel(report.periode)}
           </p>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-0.5">
-            {report.identitas.namaSekolah || 'Satuan Pendidikan Belum Diisi'}
+            {isAggregateView
+              ? activeJenjang === 'ALL'
+                ? 'Rekapitulasi Semua Jenjang Pendidikan'
+                : `Rekapitulasi Jenjang ${activeJenjang}`
+              : report.identitas.namaSekolah || 'Satuan Pendidikan Belum Diisi'}
           </h1>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
-            <span className="font-mono">NPSN: {report.identitas.npsn || '-'}</span>
-            <span aria-hidden="true">·</span>
-            <span>Status: {report.identitas.statusSekolah}</span>
-            <span aria-hidden="true">·</span>
-            <span>Akreditasi: {report.identitas.akreditasi}</span>
+            {isAggregateView ? (
+              <>
+                <span className="font-semibold text-blue-700">
+                  {filteredSchools.length} Sekolah Terdaftar
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="text-emerald-700 font-medium">
+                  {filteredSchools.filter((s) => s.hasDataForPeriode).length} Sudah Input Data
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {filteredSchools.filter((s) => !s.hasDataForPeriode).length} Belum Input
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="font-mono">NPSN: {report.identitas.npsn || '-'}</span>
+                <span aria-hidden="true">·</span>
+                <span>Jenjang: {report.identitas.jenjang || 'SD'}</span>
+                <span aria-hidden="true">·</span>
+                <span>Status: {report.identitas.statusSekolah}</span>
+                <span aria-hidden="true">·</span>
+                <span>Akreditasi: {report.identitas.akreditasi}</span>
+              </>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {isCurrentPeriodEmpty && prevPeriodCandidate && onCopyFromPreviousMonth && canPush && (
-            <button
-              type="button"
-              onClick={() => onCopyFromPreviousMonth(prevPeriodCandidate)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              Salin Data {formatPeriodeLabel(prevPeriodCandidate)}
-            </button>
-          )}
+          {!isAggregateView &&
+            isCurrentPeriodEmpty &&
+            prevPeriodCandidate &&
+            onCopyFromPreviousMonth &&
+            canPush && (
+              <button
+                type="button"
+                onClick={() => onCopyFromPreviousMonth(prevPeriodCandidate)}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Salin Data {formatPeriodeLabel(prevPeriodCandidate)}
+              </button>
+            )}
           <button
             type="button"
             onClick={onExportFullPdf}
@@ -203,6 +272,112 @@ export function DashboardView({
           </button>
         </div>
       </div>
+
+      {/* Pengisian Data Awal Checklist (Single School Mode when any core item is incomplete) */}
+      {!isAggregateView &&
+        canPush &&
+        (() => {
+          const setupSteps: {
+            id: NavSection;
+            label: string;
+            done: boolean;
+            detail: string;
+          }[] = [
+            {
+              id: 'identitas',
+              label: 'Identitas & Kepsek',
+              done: Boolean(
+                report.identitas.namaSekolah &&
+                  report.identitas.namaKepalaSekolah &&
+                  report.identitas.nipKepalaSekolah
+              ),
+              detail:
+                report.identitas.namaKepalaSekolah
+                  ? `Kepsek: ${report.identitas.namaKepalaSekolah}`
+                  : 'Isi Kepsek & NIP untuk PDF',
+            },
+            {
+              id: 'siswa',
+              label: 'Data Awal Siswa',
+              done: report.siswaTingkat.length > 0,
+              detail:
+                report.siswaTingkat.length > 0
+                  ? `${report.siswaTingkat.length} kelas terdata`
+                  : 'Pilih template SD/SMP/SMA',
+            },
+            {
+              id: 'guru',
+              label: 'Data Awal Guru',
+              done: report.guru.length > 0,
+              detail:
+                report.guru.length > 0 ? `${report.guru.length} guru` : 'Input cepat banyak baris',
+            },
+            {
+              id: 'tendik',
+              label: 'Data Awal Tendik',
+              done: report.tendik.length > 0,
+              detail:
+                report.tendik.length > 0
+                  ? `${report.tendik.length} tendik`
+                  : 'Input cepat staf & OPS',
+            },
+            {
+              id: 'sapras',
+              label: 'Data Awal Sarpras',
+              done: report.saprasRuangan.length > 0 || report.saprasSarana.length > 0,
+              detail:
+                report.saprasRuangan.length > 0 || report.saprasSarana.length > 0
+                  ? `${report.saprasRuangan.length} ruang · ${report.saprasSarana.length} sarana`
+                  : 'Template ruangan & sarana',
+            },
+          ];
+          const remaining = setupSteps.filter((s) => !s.done).length;
+          if (remaining === 0) return null;
+          return (
+            <div
+              data-testid="initial-setup-checklist"
+              className="bg-white border border-blue-200 rounded-xl p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Pengisian Data Awal Satuan Pendidikan
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Lengkapi data awal Identitas (Kepala Sekolah &amp; NIP), Siswa, Guru, Tendik, dan Sarpras untuk periode {formatPeriodeLabel(report.periode)}.
+                  </p>
+                </div>
+                <span className="text-xs font-mono font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md">
+                  {setupSteps.length - remaining}/{setupSteps.length} siap
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                {setupSteps.map((step) => (
+                  <button
+                    key={step.id}
+                    type="button"
+                    onClick={() => onNavigate(step.id)}
+                    className={`text-left p-3 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                      step.done
+                        ? 'bg-emerald-50/50 border-emerald-200 hover:bg-emerald-50'
+                        : 'bg-slate-50 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-bold text-slate-900">{step.label}</span>
+                      {step.done ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <ArrowRight className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-600 truncate">{step.detail}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
       {/* KPI 4-Column Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -321,7 +496,133 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Sync Status Bar */}
+      {/* Admin Aggregate School Monitoring Table */}
+      {isAdmin && isAggregateView && (
+        <div
+          data-testid="admin-school-summary-table"
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Rekap Input Satuan Pendidikan (
+                {activeJenjang === 'ALL' ? 'Semua Jenjang' : `Jenjang ${activeJenjang}`})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Klik Lihat Detail untuk memeriksa data lengkap Bagian A–U milik sekolah tertentu.
+              </p>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={schoolSearch}
+                onChange={(e) => {
+                  setSchoolSearch(e.target.value);
+                  schoolPagination.setPage(1);
+                }}
+                placeholder="Cari sekolah atau NPSN..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+          </div>
+
+          {visibleSchools.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              Belum ada sekolah terdaftar pada filter jenjang ini.
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <tr>
+                      <th className="py-2.5 px-4 font-semibold">No</th>
+                      <th className="py-2.5 px-4 font-semibold">Satuan Pendidikan</th>
+                      <th className="py-2.5 px-4 font-semibold">Jenjang</th>
+                      <th className="py-2.5 px-4 font-semibold">NPSN</th>
+                      <th className="py-2.5 px-4 font-semibold">Status Input</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Siswa</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Guru</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Tendik</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Ruangan</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {schoolPagination.items.map((s, i) => (
+                      <tr key={s.schoolId} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono text-slate-500">
+                          {schoolPagination.startIndex + i + 1}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-semibold text-slate-900">{s.namaSekolah}</div>
+                          <div className="text-[11px] font-mono text-slate-400">{s.schoolId}</div>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span className="inline-block px-2 py-0.5 text-[11px] font-mono font-semibold bg-blue-50 text-blue-800 rounded">
+                            {s.jenjang}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-slate-700">{s.npsn || '-'}</td>
+                        <td className="py-2.5 px-4">
+                          <span
+                            className={`text-xs font-semibold ${
+                              s.hasDataForPeriode ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {s.hasDataForPeriode ? 'Sudah Input' : 'Belum Input'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                          {s.totalSiswa.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {s.totalGuru}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {s.totalTendik}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {s.totalRuangan}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          {onSelectSchool && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectSchool(s.schoolId)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Lihat Detail
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <TablePagination
+                page={schoolPagination.page}
+                pageSize={schoolPagination.pageSize}
+                totalItems={schoolPagination.totalItems}
+                totalPages={schoolPagination.totalPages}
+                startItem={schoolPagination.startItem}
+                endItem={schoolPagination.endItem}
+                hasPrev={schoolPagination.hasPrev}
+                hasNext={schoolPagination.hasNext}
+                onPageChange={schoolPagination.setPage}
+                onPageSizeChange={schoolPagination.setPageSize}
+                itemLabel="sekolah"
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Sync Status Bar (Single School Mode) */}
+      {!isAggregateView && (
       <div className="bg-white border border-slate-200 rounded-xl p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -406,6 +707,7 @@ export function DashboardView({
           </div>
         </div>
       </div>
+      )}
 
       {/* Charts Row 1 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

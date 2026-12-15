@@ -1,11 +1,19 @@
 import { useState, useMemo } from 'react';
-import { Plus, Search, Pencil, Trash2, FileDown, X, Lock } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, FileDown, X, Lock, Layers } from 'lucide-react';
 import { type TendikRow } from '../types/report';
+import {
+  TENDIK_ROLE_HINTS,
+  createBlankTendikBatch,
+  createBlankTendikRow,
+} from '../utils/reportDefaults';
 import { TablePagination, useTablePagination } from './TablePagination';
 
 interface KeadaanTendikViewProps {
   rows: TendikRow[];
+  registeredOperatorName?: string;
   canEdit: boolean;
+  isAggregateView?: boolean;
+  onOpenDataEntry?: () => void;
   onChange: (next: TendikRow[]) => void;
   onExportPdf: () => void;
 }
@@ -35,13 +43,39 @@ function emptyTendik(): TendikRow {
 
 export function KeadaanTendikView({
   rows,
+  registeredOperatorName,
   canEdit,
+  isAggregateView = false,
+  onOpenDataEntry,
   onChange,
   onExportPdf,
 }: KeadaanTendikViewProps) {
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<TendikRow | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [quickRows, setQuickRows] = useState<TendikRow[] | null>(null);
+
+  const effectiveCanEdit = canEdit && !isAggregateView;
+
+  const openQuickEntry = () => {
+    const alreadyHasOp =
+      Boolean(registeredOperatorName) &&
+      rows.some(
+        (r) => r.nama.trim().toLowerCase() === (registeredOperatorName || '').trim().toLowerCase()
+      );
+    setQuickRows(createBlankTendikBatch(5, alreadyHasOp ? '' : registeredOperatorName));
+  };
+
+  const handleSaveQuickRows = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickRows) return;
+    const valid = quickRows
+      .filter((r) => r.nama.trim().length > 0)
+      .map((r) => ({ ...r, nama: r.nama.trim() }));
+    if (valid.length === 0) return;
+    onChange([...rows, ...valid]);
+    setQuickRows(null);
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -51,7 +85,9 @@ export function KeadaanTendikView({
         r.nama.toLowerCase().includes(q) ||
         r.nip.toLowerCase().includes(q) ||
         r.nuptk.toLowerCase().includes(q) ||
-        r.prodi.toLowerCase().includes(q)
+        r.prodi.toLowerCase().includes(q) ||
+        (r._schoolName || '').toLowerCase().includes(q) ||
+        (r._jenjang || '').toLowerCase().includes(q)
     );
   }, [rows, query]);
 
@@ -91,26 +127,63 @@ export function KeadaanTendikView({
             <FileDown className="w-3.5 h-3.5" />
             Ekspor PDF Bagian E
           </button>
-          {canEdit && (
+          {effectiveCanEdit ? (
+            <>
+              <button
+                type="button"
+                onClick={openQuickEntry}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Pengisian Awal Cepat
+              </button>
+              <button
+                type="button"
+                data-testid="btn-tambah-tendik"
+                onClick={() => {
+                  setIsNew(true);
+                  setEditing(emptyTendik());
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Tendik
+              </button>
+            </>
+          ) : isAggregateView && onOpenDataEntry ? (
             <button
               type="button"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(emptyTendik());
-              }}
+              data-testid="btn-open-entry-tendik"
+              onClick={onOpenDataEntry}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Tambah Tendik
+              Tambah / Buka Pengisian Tendik
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
-      {!canEdit && (
-        <div className="flex items-center gap-2.5 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
-          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-          <span>Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Tendik.</span>
+      {!effectiveCanEdit && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
+          <div className="flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+            <span>
+              {isAggregateView
+                ? 'Mode Rekap Admin. Klik Buka Pengisian Data untuk memilih atau menambahkan sekolah lalu langsung input data Tendik.'
+                : 'Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Tendik.'}
+            </span>
+          </div>
+          {isAggregateView && onOpenDataEntry && (
+            <button
+              type="button"
+              onClick={onOpenDataEntry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Buka Pengisian Data
+            </button>
+          )}
         </div>
       )}
 
@@ -123,7 +196,11 @@ export function KeadaanTendikView({
             setQuery(e.target.value);
             pagination.setPage(1);
           }}
-          placeholder="Cari nama, NIP, NUPTK, atau prodi..."
+          placeholder={
+            isAggregateView
+              ? 'Cari nama tendik, sekolah, jenjang, atau NIP...'
+              : 'Cari nama, NIP, NUPTK, atau prodi...'
+          }
           className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
         />
       </div>
@@ -136,18 +213,40 @@ export function KeadaanTendikView({
                 ? 'Belum ada data Tenaga Kependidikan untuk periode ini'
                 : 'Tidak ada data Tendik yang sesuai pencarian'}
             </p>
-            {canEdit && rows.length === 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsNew(true);
-                  setEditing(emptyTendik());
-                }}
-                className="mt-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
-              >
-                Tambah Data Tendik Pertama
-              </button>
-            )}
+            {effectiveCanEdit && rows.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={openQuickEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  Pengisian Awal Cepat (Banyak Baris)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNew(true);
+                    setEditing(emptyTendik());
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Data Tendik Lengkap
+                </button>
+              </div>
+            ) : isAggregateView && rows.length === 0 && onOpenDataEntry ? (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={onOpenDataEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah / Buka Pengisian Tendik
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -155,6 +254,9 @@ export function KeadaanTendikView({
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold">No</th>
+                  {isAggregateView && (
+                    <th className="py-2.5 px-3 font-semibold">Sekolah / Jenjang</th>
+                  )}
                   <th className="py-2.5 px-3 font-semibold">Nama &amp; TTL</th>
                   <th className="py-2.5 px-3 font-semibold">JK</th>
                   <th className="py-2.5 px-3 font-semibold">NIP / NIK</th>
@@ -164,7 +266,7 @@ export function KeadaanTendikView({
                   <th className="py-2.5 px-3 font-semibold">SK PNS / TMT</th>
                   <th className="py-2.5 px-3 font-semibold">Ijazah / Prodi</th>
                   <th className="py-2.5 px-3 font-semibold">TMT Sekolah</th>
-                  {canEdit && <th className="py-2.5 px-3 font-semibold text-right">Aksi</th>}
+                  {effectiveCanEdit && <th className="py-2.5 px-3 font-semibold text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -173,6 +275,16 @@ export function KeadaanTendikView({
                     <td className="py-3 px-3 font-mono tabular-nums text-slate-500">
                       {pagination.startIndex + idx + 1}
                     </td>
+                    {isAggregateView && (
+                      <td className="py-3 px-3 min-w-[160px]">
+                        <div className="font-semibold text-slate-900">
+                          {t._schoolName || '-'}
+                        </div>
+                        <div className="text-[11px] font-mono text-blue-700 mt-0.5">
+                          {t._jenjang || '-'} {t._npsn ? `· ${t._npsn}` : ''}
+                        </div>
+                      </td>
+                    )}
                     <td className="py-3 px-3 min-w-[170px]">
                       <div className="font-semibold text-slate-900">{t.nama}</div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
@@ -208,7 +320,7 @@ export function KeadaanTendikView({
                     <td className="py-3 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {t.tmtTugasSekolah || '-'}
                     </td>
-                    {canEdit && (
+                    {effectiveCanEdit && (
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
@@ -367,6 +479,190 @@ export function KeadaanTendikView({
               >
                 Simpan Data Tendik
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Quick Multi-Row Initial Entry Modal */}
+      {quickRows && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveQuickRows}
+            className="bg-white border border-slate-200 rounded-xl max-w-5xl w-full max-h-[90vh] flex flex-col shadow-xl"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Pengisian Data Awal Tendik (Input Cepat)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Isi data Tenaga Kependidikan (Operator Sekolah, Staf TU, Pustakawan, Penjaga Sekolah) sekaligus. Baris kosong tidak disimpan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickRows(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-auto flex-1">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="py-2 px-2 w-8">No</th>
+                    <th className="py-2 px-2 min-w-[200px]">Nama Lengkap *</th>
+                    <th className="py-2 px-2 w-20">JK</th>
+                    <th className="py-2 px-2 min-w-[140px]">NIP</th>
+                    <th className="py-2 px-2 min-w-[130px]">NUPTK</th>
+                    <th className="py-2 px-2 w-24">Golongan</th>
+                    <th className="py-2 px-2 w-28">Ijazah</th>
+                    <th className="py-2 px-2 min-w-[140px]">Prodi / Tugas</th>
+                    <th className="py-2 px-2 w-8" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {quickRows.map((row, idx) => {
+                    const patch = (next: Partial<TendikRow>) =>
+                      setQuickRows((prev) =>
+                        prev ? prev.map((r) => (r.id === row.id ? { ...r, ...next } : r)) : prev
+                      );
+                    const hint = TENDIK_ROLE_HINTS[idx] || `Tendik ${idx + 1}`;
+                    return (
+                      <tr key={row.id}>
+                        <td className="py-2 px-2 font-mono text-slate-500">{idx + 1}</td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.nama}
+                            onChange={(e) => patch({ nama: e.target.value })}
+                            placeholder={`Nama ${hint}`}
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <select
+                            value={row.jk}
+                            onChange={(e) => patch({ jk: e.target.value as 'L' | 'P' })}
+                            className="w-full px-1.5 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            <option value="L">L</option>
+                            <option value="P">P</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.nip}
+                            onChange={(e) => patch({ nip: e.target.value })}
+                            placeholder="NIP (opsional)"
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.nuptk}
+                            onChange={(e) => patch({ nuptk: e.target.value })}
+                            placeholder="NUPTK"
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.golongan}
+                            onChange={(e) => patch({ golongan: e.target.value })}
+                            placeholder="II/c"
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.ijazahTerakhir}
+                            onChange={(e) => patch({ ijazahTerakhir: e.target.value })}
+                            placeholder="SMA/S1"
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1.5">
+                          <input
+                            type="text"
+                            value={row.prodi}
+                            onChange={(e) => patch({ prodi: e.target.value })}
+                            placeholder={hint}
+                            className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </td>
+                        <td className="py-2 px-1 text-center">
+                          {quickRows.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label="Hapus baris"
+                              onClick={() =>
+                                setQuickRows((prev) =>
+                                  prev ? prev.filter((r) => r.id !== row.id) : prev
+                                )
+                              }
+                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQuickRows((prev) =>
+                      prev ? [...prev, createBlankTendikRow(prev.length)] : prev
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Baris Kosong
+                </button>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-between gap-3">
+              <span className="text-xs text-slate-600">
+                Siap ditambahkan:{' '}
+                <strong className="font-mono text-slate-900">
+                  {quickRows.filter((r) => r.nama.trim().length > 0).length} tendik
+                </strong>
+              </span>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setQuickRows(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={quickRows.every((r) => !r.nama.trim())}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  Tambahkan ke Daftar Tendik
+                </button>
+              </div>
             </div>
           </form>
         </div>

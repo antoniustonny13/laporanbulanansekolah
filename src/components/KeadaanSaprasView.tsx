@@ -1,16 +1,30 @@
 import { useState } from 'react';
-import { Plus, Trash2, FileDown, Lock } from 'lucide-react';
+import { Plus, Trash2, FileDown, Lock, Layers } from 'lucide-react';
 import {
+  type JenjangSekolah,
   type KondisiSapras,
   type SaprasRuanganRow,
   type SaprasSaranaRow,
 } from '../types/report';
+import {
+  formatNumericInputValue,
+  parseBlankFloat,
+  parseBlankInt,
+  toNum,
+} from '../utils/numericInput';
+import {
+  createInitialSaprasRuangan,
+  createInitialSaprasSarana,
+} from '../utils/reportDefaults';
 import { TablePagination, useTablePagination } from './TablePagination';
 
 interface KeadaanSaprasViewProps {
   ruangan: SaprasRuanganRow[];
   sarana: SaprasSaranaRow[];
+  jenjang?: JenjangSekolah;
   canEdit: boolean;
+  isAggregateView?: boolean;
+  onOpenDataEntry?: () => void;
   onChangeRuangan: (rows: SaprasRuanganRow[]) => void;
   onChangeSarana: (rows: SaprasSaranaRow[]) => void;
   onExportPdf: () => void;
@@ -32,15 +46,18 @@ const KONDISI_TEXT_COLOR: Record<KondisiSapras, string> = {
 
 const makeId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-const parseFloatSafe = (v: string) => {
-  const n = parseFloat(v);
-  return Number.isNaN(n) || n < 0 ? 0 : n;
-};
+function computeLuas(panjang: number | null, lebar: number | null): number | null {
+  if (panjang === null || lebar === null) return null;
+  return Number((panjang * lebar).toFixed(2));
+}
 
 export function KeadaanSaprasView({
   ruangan,
   sarana,
+  jenjang,
   canEdit,
+  isAggregateView = false,
+  onOpenDataEntry,
   onChangeRuangan,
   onChangeSarana,
   onExportPdf,
@@ -56,37 +73,118 @@ export function KeadaanSaprasView({
   const ruanganPagination = useTablePagination(filteredRuangan);
   const saranaPagination = useTablePagination(filteredSarana);
 
-  const totalLuas = filteredRuangan.reduce((s, r) => s + r.luas, 0);
-  const totalUnitSarana = filteredSarana.reduce((s, r) => s + r.jumlah, 0);
+  const totalLuas = filteredRuangan.reduce((s, r) => s + toNum(r.luas), 0);
+  const totalUnitSarana = filteredSarana.reduce((s, r) => s + toNum(r.jumlah), 0);
+
+  const handleAddRuangan = () => {
+    if (!canEdit) return;
+    const next: SaprasRuanganRow[] = [
+      ...ruangan,
+      {
+        id: makeId('ruang'),
+        namaRuangan: '',
+        panjang: null,
+        lebar: null,
+        luas: null,
+        kondisi: 'Baik',
+        persentaseKerusakan: null,
+      },
+    ];
+    onChangeRuangan(next);
+    const nextFilteredCount =
+      kondisiFilter === 'all' || kondisiFilter === 'Baik'
+        ? filteredRuangan.length + 1
+        : filteredRuangan.length;
+    ruanganPagination.goToLastPageForCount(nextFilteredCount);
+  };
+
+  const handleAddSarana = () => {
+    if (!canEdit) return;
+    const next: SaprasSaranaRow[] = [
+      ...sarana,
+      {
+        id: makeId('sarana'),
+        jenisSarana: '',
+        namaRuangan: ruangan[0]?.namaRuangan || '',
+        jumlah: null,
+        kondisi: 'Baik',
+      },
+    ];
+    onChangeSarana(next);
+    const nextFilteredCount =
+      kondisiFilter === 'all' || kondisiFilter === 'Baik'
+        ? filteredSarana.length + 1
+        : filteredSarana.length;
+    saranaPagination.goToLastPageForCount(nextFilteredCount);
+  };
 
   const inputClass =
-    'w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-50 disabled:text-slate-600';
+    'w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-50 disabled:text-slate-600';
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Sarana &amp; Prasarana · {ruangan.length} Ruangan · {sarana.length} Jenis Sarana
+            Bagian F · Sarana &amp; Prasarana · {ruangan.length} Ruangan · {sarana.length} Jenis Sarana
           </p>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-0.5">
             Keadaan Sarpras
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={onExportPdf}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <FileDown className="w-3.5 h-3.5" />
-          Ekspor PDF Sarpras
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onExportPdf}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            Ekspor PDF Sarpras
+          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              data-testid="btn-tambah-sapras-header"
+              onClick={subTab === 'ruangan' ? handleAddRuangan : handleAddSarana}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {subTab === 'ruangan' ? 'Tambah Ruangan' : 'Tambah Sarana'}
+            </button>
+          ) : isAggregateView && onOpenDataEntry ? (
+            <button
+              type="button"
+              data-testid="btn-open-entry-sapras"
+              onClick={onOpenDataEntry}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah / Buka Pengisian Sarpras
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {!canEdit && (
-        <div className="flex items-center gap-2.5 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
-          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-          <span>Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Sarpras.</span>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
+          <div className="flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+            <span>
+              {isAggregateView
+                ? 'Mode rekap gabungan lintas sekolah. Klik Buka Pengisian Data untuk memilih atau menambahkan sekolah lalu langsung input data Sarpras.'
+                : 'Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Sarpras.'}
+            </span>
+          </div>
+          {isAggregateView && onOpenDataEntry && (
+            <button
+              type="button"
+              onClick={onOpenDataEntry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Buka Pengisian Data
+            </button>
+          )}
         </div>
       )}
 
@@ -142,32 +240,13 @@ export function KeadaanSaprasView({
                 Data Prasarana / Ruangan Sekolah
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Luas Ruangan (m²) dihitung otomatis dari Panjang × Lebar.
+                Luas Ruangan (m²) dihitung otomatis saat Panjang dan Lebar diisi.
               </p>
             </div>
             {canEdit && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = [
-                    ...ruangan,
-                    {
-                      id: makeId('ruang'),
-                      namaRuangan: '',
-                      panjang: 8,
-                      lebar: 7,
-                      luas: 56,
-                      kondisi: 'Baik' as KondisiSapras,
-                      persentaseKerusakan: 0,
-                    },
-                  ];
-                  onChangeRuangan(next);
-                  const nextFilteredCount =
-                    kondisiFilter === 'all' || kondisiFilter === 'Baik'
-                      ? filteredRuangan.length + 1
-                      : filteredRuangan.length;
-                  ruanganPagination.goToLastPageForCount(nextFilteredCount);
-                }}
+                onClick={handleAddRuangan}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -177,8 +256,64 @@ export function KeadaanSaprasView({
           </div>
 
           {filteredRuangan.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              Belum ada data ruangan prasarana yang sesuai.
+            <div className="p-10 text-center space-y-3">
+              <p className="text-xs text-slate-600">
+                {ruangan.length === 0
+                  ? 'Belum ada data ruangan prasarana untuk periode ini.'
+                  : 'Belum ada data ruangan prasarana yang sesuai filter kondisi.'}
+              </p>
+              {canEdit && ruangan.length === 0 ? (
+                <div className="space-y-3 pt-1">
+                  <div>
+                    <button
+                      type="button"
+                      onClick={handleAddRuangan}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Tambah Ruangan Baru
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                    <span className="text-slate-500 inline-flex items-center gap-1">
+                      <Layers className="w-3.5 h-3.5" />
+                      Atau Pengisian Awal Ruangan:
+                    </span>
+                    {(
+                      [
+                        { id: 'SD', label: 'Template Ruangan SD' },
+                        { id: 'SMP', label: 'Template Ruangan SMP' },
+                        { id: 'SMA', label: 'Template Ruangan SMA' },
+                        { id: 'SMK', label: 'Template Ruangan SMK' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeRuangan(createInitialSaprasRuangan(opt.id))}
+                        className={`px-3 py-1.5 font-semibold rounded-md whitespace-nowrap cursor-pointer transition-colors ${
+                          jenjang === opt.id
+                            ? 'text-white bg-blue-700 hover:bg-blue-800'
+                            : 'text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : isAggregateView && ruangan.length === 0 && onOpenDataEntry ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={onOpenDataEntry}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah / Buka Pengisian Sarpras
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -186,6 +321,7 @@ export function KeadaanSaprasView({
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
                     <th className="py-2.5 px-3 font-semibold w-10">No</th>
+                    {isAggregateView && <th className="py-2.5 px-3 font-semibold min-w-[160px]">Sekolah / Jenjang</th>}
                     <th className="py-2.5 px-3 font-semibold">Nama Ruangan</th>
                     <th className="py-2.5 px-3 font-semibold text-right w-24">Panjang (m)</th>
                     <th className="py-2.5 px-3 font-semibold text-right w-24">Lebar (m)</th>
@@ -204,6 +340,14 @@ export function KeadaanSaprasView({
                         <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500">
                           {ruanganPagination.startIndex + idx + 1}
                         </td>
+                        {isAggregateView && (
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-slate-800">{r._schoolName || '-'}</div>
+                            {r._jenjang && (
+                              <div className="text-[11px] font-mono text-blue-700">{r._jenjang}</div>
+                            )}
+                          </td>
+                        )}
                         <td className="py-2.5 px-3 min-w-[200px]">
                           <input
                             type="text"
@@ -219,11 +363,13 @@ export function KeadaanSaprasView({
                             type="number"
                             step="0.1"
                             min={0}
+                            placeholder="-"
+                            aria-label={`Panjang ${r.namaRuangan || idx + 1}`}
                             disabled={!canEdit}
-                            value={r.panjang}
+                            value={formatNumericInputValue(r.panjang)}
                             onChange={(e) => {
-                              const panjang = parseFloatSafe(e.target.value);
-                              update({ panjang, luas: Number((panjang * r.lebar).toFixed(2)) });
+                              const panjang = parseBlankFloat(e.target.value);
+                              update({ panjang, luas: computeLuas(panjang, r.lebar) });
                             }}
                             className={`${inputClass} text-right font-mono tabular-nums`}
                           />
@@ -233,17 +379,19 @@ export function KeadaanSaprasView({
                             type="number"
                             step="0.1"
                             min={0}
+                            placeholder="-"
+                            aria-label={`Lebar ${r.namaRuangan || idx + 1}`}
                             disabled={!canEdit}
-                            value={r.lebar}
+                            value={formatNumericInputValue(r.lebar)}
                             onChange={(e) => {
-                              const lebar = parseFloatSafe(e.target.value);
-                              update({ lebar, luas: Number((r.panjang * lebar).toFixed(2)) });
+                              const lebar = parseBlankFloat(e.target.value);
+                              update({ lebar, luas: computeLuas(r.panjang, lebar) });
                             }}
                             className={`${inputClass} text-right font-mono tabular-nums`}
                           />
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                          {r.luas.toLocaleString('id-ID')}
+                          {r.luas === null || r.luas === undefined ? '-' : r.luas.toLocaleString('id-ID')}
                         </td>
                         <td className="py-2.5 px-3">
                           <select
@@ -251,15 +399,18 @@ export function KeadaanSaprasView({
                             value={r.kondisi}
                             onChange={(e) => {
                               const kondisi = e.target.value as KondisiSapras;
-                              const autoPct =
+                              const nextPct =
                                 kondisi === 'Baik'
-                                  ? 0
+                                  ? null
                                   : kondisi === 'Rusak Ringan'
-                                    ? Math.max(1, r.persentaseKerusakan || 15)
+                                    ? Math.max(1, toNum(r.persentaseKerusakan) || 15)
                                     : kondisi === 'Rusak Sedang'
-                                      ? Math.max(31, r.persentaseKerusakan || 40)
-                                      : Math.max(51, r.persentaseKerusakan || 65);
-                              update({ kondisi, persentaseKerusakan: Math.min(100, autoPct) });
+                                      ? Math.max(31, toNum(r.persentaseKerusakan) || 40)
+                                      : Math.max(51, toNum(r.persentaseKerusakan) || 65);
+                              update({
+                                kondisi,
+                                persentaseKerusakan: nextPct === null ? null : Math.min(100, nextPct),
+                              });
                             }}
                             className={`${inputClass} ${KONDISI_TEXT_COLOR[r.kondisi]}`}
                           >
@@ -276,11 +427,13 @@ export function KeadaanSaprasView({
                               type="number"
                               min={0}
                               max={100}
+                              placeholder="-"
+                              aria-label={`Persentase kerusakan ${r.namaRuangan || idx + 1}`}
                               disabled={!canEdit}
-                              value={r.persentaseKerusakan}
+                              value={formatNumericInputValue(r.persentaseKerusakan)}
                               onChange={(e) =>
                                 update({
-                                  persentaseKerusakan: Math.min(100, parseFloatSafe(e.target.value)),
+                                  persentaseKerusakan: parseBlankFloat(e.target.value, 100),
                                 })
                               }
                               className={`${inputClass} w-20 text-right font-mono tabular-nums`}
@@ -306,7 +459,7 @@ export function KeadaanSaprasView({
                 </tbody>
                 <tfoot className="bg-slate-100 border-t border-slate-300 font-bold text-slate-900">
                   <tr>
-                    <td colSpan={4} className="py-2.5 px-3">
+                    <td colSpan={isAggregateView ? 5 : 4} className="py-2.5 px-3">
                       TOTAL LUAS PRASARANA ({filteredRuangan.length} Ruangan)
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
@@ -351,24 +504,7 @@ export function KeadaanSaprasView({
             {canEdit && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = [
-                    ...sarana,
-                    {
-                      id: makeId('sarana'),
-                      jenisSarana: '',
-                      namaRuangan: ruangan[0]?.namaRuangan || '',
-                      jumlah: 1,
-                      kondisi: 'Baik' as KondisiSapras,
-                    },
-                  ];
-                  onChangeSarana(next);
-                  const nextFilteredCount =
-                    kondisiFilter === 'all' || kondisiFilter === 'Baik'
-                      ? filteredSarana.length + 1
-                      : filteredSarana.length;
-                  saranaPagination.goToLastPageForCount(nextFilteredCount);
-                }}
+                onClick={handleAddSarana}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -378,8 +514,43 @@ export function KeadaanSaprasView({
           </div>
 
           {filteredSarana.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              Belum ada data sarana peralatan yang sesuai.
+            <div className="p-10 text-center space-y-3">
+              <p className="text-xs text-slate-600">
+                {sarana.length === 0
+                  ? 'Belum ada data sarana peralatan untuk periode ini.'
+                  : 'Belum ada data sarana peralatan yang sesuai filter kondisi.'}
+              </p>
+              {canEdit && sarana.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleAddSarana}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Sarana Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSarana(createInitialSaprasSarana())}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    Pengisian Awal Sarana Standar
+                  </button>
+                </div>
+              ) : isAggregateView && sarana.length === 0 && onOpenDataEntry ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={onOpenDataEntry}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah / Buka Pengisian Sarpras
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -387,6 +558,7 @@ export function KeadaanSaprasView({
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
                     <th className="py-2.5 px-3 font-semibold w-10">No</th>
+                    {isAggregateView && <th className="py-2.5 px-3 font-semibold min-w-[160px]">Sekolah / Jenjang</th>}
                     <th className="py-2.5 px-3 font-semibold">Jenis Sarana</th>
                     <th className="py-2.5 px-3 font-semibold">Nama Ruangan</th>
                     <th className="py-2.5 px-3 font-semibold text-right w-28">Jumlah</th>
@@ -403,6 +575,14 @@ export function KeadaanSaprasView({
                         <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500">
                           {saranaPagination.startIndex + idx + 1}
                         </td>
+                        {isAggregateView && (
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-slate-800">{s._schoolName || '-'}</div>
+                            {s._jenjang && (
+                              <div className="text-[11px] font-mono text-blue-700">{s._jenjang}</div>
+                            )}
+                          </td>
+                        )}
                         <td className="py-2.5 px-3 min-w-[200px]">
                           <input
                             type="text"
@@ -427,10 +607,12 @@ export function KeadaanSaprasView({
                           <input
                             type="number"
                             min={0}
+                            placeholder="-"
+                            aria-label={`Jumlah ${s.jenisSarana || idx + 1}`}
                             disabled={!canEdit}
-                            value={s.jumlah}
+                            value={formatNumericInputValue(s.jumlah)}
                             onChange={(e) =>
-                              update({ jumlah: Math.max(0, parseInt(e.target.value, 10) || 0) })
+                              update({ jumlah: parseBlankInt(e.target.value) })
                             }
                             className={`${inputClass} text-right font-mono tabular-nums`}
                           />
@@ -467,7 +649,7 @@ export function KeadaanSaprasView({
                 </tbody>
                 <tfoot className="bg-slate-100 border-t border-slate-300 font-bold text-slate-900">
                   <tr>
-                    <td colSpan={3} className="py-2.5 px-3">
+                    <td colSpan={isAggregateView ? 4 : 3} className="py-2.5 px-3">
                       TOTAL UNIT SARANA ({filteredSarana.length} Jenis)
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">

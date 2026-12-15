@@ -33,7 +33,7 @@ const TABS = {
 };
 
 const TAB_HEADERS = {
-  IDENTITAS: ['NPSN','Nama_Sekolah','Jalan','Desa_Kelurahan','Kecamatan','Kabupaten_Kota','Provinsi','Kode_Pos','Status','Nama_Yayasan','Akreditasi','Ijin_Operasional','Ijin_Pendirian','Luas_Tanah','No_Sertifikat','Kepemilikan'],
+  IDENTITAS: ['NPSN','Nama_Sekolah','Jalan','Desa_Kelurahan','Kecamatan','Kabupaten_Kota','Provinsi','Kode_Pos','Status','Nama_Yayasan','Akreditasi','Ijin_Operasional','Ijin_Pendirian','Luas_Tanah','No_Sertifikat','Kepemilikan','Nama_Kepala_Sekolah','NIP_Kepala_Sekolah','Nama_Operator','NIP_Operator'],
   SISWA_TINGKAT: ['Periode','Kelas','Rombel','Awal_L','Awal_P','Masuk_L','Masuk_P','Keluar_L','Keluar_P'],
   SISWA_AGAMA: ['Periode','Kelas','Islam_L','Islam_P','Protestan_L','Protestan_P','Katolik_L','Katolik_P','Hindu_L','Hindu_P','Budha_L','Budha_P'],
   SISWA_OAP: ['Periode','Kelas','L','P','Jumlah'],
@@ -132,7 +132,9 @@ function doPost(e) {
     id.kecamatan || '', id.kabupatenKota || '', id.provinsi || '', id.kodePos || '',
     id.statusSekolah || '', id.namaYayasan || '', id.akreditasi || '',
     id.nmrIjinOperasional || '', id.nmrIjinPendirian || '', id.luasTanahSekolah || '',
-    id.nomorSertifikat || '', id.kepemilikanSertifikat || ''
+    id.nomorSertifikat || '', id.kepemilikanSertifikat || '',
+    id.namaKepalaSekolah || '', id.nipKepalaSekolah || '',
+    id.namaOperator || '', id.nipOperator || ''
   ]]);
   writePeriodTab(ss, TABS.SISWA_TINGKAT, periode, TAB_HEADERS.SISWA_TINGKAT,
     (r.siswaTingkat || []).map(function (x) { return [periode,x.kelas,x.jumlahRombel,x.awalL,x.awalP,x.masukL,x.masukP,x.keluarL,x.keluarP]; })

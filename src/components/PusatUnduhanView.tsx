@@ -1,25 +1,43 @@
-import { FileDown, FileSpreadsheet, FileText } from 'lucide-react';
+import { FileDown, FileSpreadsheet, FileText, Eye } from 'lucide-react';
 import {
+  type JenjangFilter,
   type MonthlyReportData,
+  type SchoolSummaryItem,
   calcSiswaTingkatTotals,
   formatPeriodeLabel,
 } from '../types/report';
+import { toNum } from '../utils/numericInput';
+import { resolveReportSignatories } from '../utils/reportDefaults';
 import {
   type ExportSectionKey,
   exportReportPdf,
   exportSectionCsv,
 } from '../services/pdfExport';
+import { TablePagination, useTablePagination } from './TablePagination';
 
 interface PusatUnduhanViewProps {
   report: MonthlyReportData;
+  isAggregateView?: boolean;
+  activeJenjang?: JenjangFilter;
+  filteredSchools?: SchoolSummaryItem[];
+  onSelectSchool?: (schoolId: string) => void;
 }
 
-export function PusatUnduhanView({ report }: PusatUnduhanViewProps) {
+export function PusatUnduhanView({
+  report,
+  isAggregateView = false,
+  activeJenjang = 'ALL',
+  filteredSchools = [],
+  onSelectSchool,
+}: PusatUnduhanViewProps) {
+  const schoolPagination = useTablePagination(filteredSchools);
+
   const totalSiswa = report.siswaTingkat.reduce(
     (acc, r) => acc + calcSiswaTingkatTotals(r).akhirTotal,
     0
   );
-  const totalUnitSarana = report.saprasSarana.reduce((s, r) => s + r.jumlah, 0);
+  const totalUnitSarana = report.saprasSarana.reduce((s, r) => s + toNum(r.jumlah), 0);
+  const sig = resolveReportSignatories(report);
 
   const items: {
     code: string;
@@ -98,6 +116,9 @@ export function PusatUnduhanView({ report }: PusatUnduhanViewProps) {
         <div>
           <p className="text-xs font-medium text-slate-500">
             Arsip &amp; Ekspor Dokumen · {formatPeriodeLabel(report.periode)}
+            {isAggregateView
+              ? ` · ${activeJenjang === 'ALL' ? 'Rekap Semua Jenjang' : `Rekap Jenjang ${activeJenjang}`}`
+              : ''}
           </p>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-0.5">
             Pusat Unduhan (A, B, C, D, E)
@@ -113,7 +134,9 @@ export function PusatUnduhanView({ report }: PusatUnduhanViewProps) {
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Paket Laporan Bulanan Lengkap (Surat Pengantar + Bagian A s.d. E + Sarpras)
+              {isAggregateView
+                ? `Paket Rekap Gabungan (${activeJenjang === 'ALL' ? 'Semua Jenjang' : `Jenjang ${activeJenjang}`})`
+                : 'Paket Laporan Bulanan Lengkap (Surat Pengantar + Bagian A s.d. E + Sarpras)'}
             </h2>
             <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
               Menggabungkan seluruh dokumen laporan bulanan periode{' '}
@@ -122,6 +145,32 @@ export function PusatUnduhanView({ report }: PusatUnduhanViewProps) {
               </strong>{' '}
               ke dalam satu berkas PDF siap cetak dengan tata letak potret dan lanskap otomatis.
             </p>
+            {!isAggregateView && (
+              <div
+                data-testid="pdf-signatories-preview"
+                className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-md px-3 py-1.5"
+              >
+                <span>
+                  Kepala Sekolah:{' '}
+                  <strong className="text-slate-900">
+                    {sig.namaKepalaSekolah || '(Belum diisi di Identitas)'}
+                  </strong>
+                  {sig.nipKepalaSekolah ? (
+                    <span className="font-mono text-slate-500"> · NIP. {sig.nipKepalaSekolah}</span>
+                  ) : null}
+                </span>
+                <span aria-hidden="true" className="text-slate-300">|</span>
+                <span>
+                  Operator:{' '}
+                  <strong className="text-slate-900">
+                    {sig.namaOperator || '(Belum terdaftar)'}
+                  </strong>
+                  {sig.nipOperator ? (
+                    <span className="font-mono text-slate-500"> · NIP. {sig.nipOperator}</span>
+                  ) : null}
+                </span>
+              </div>
+            )}
           </div>
         </div>
         <button
@@ -185,6 +234,75 @@ export function PusatUnduhanView({ report }: PusatUnduhanViewProps) {
           ))}
         </div>
       </div>
+
+      {/* Per-School Quick Picker for Admin Aggregate Mode */}
+      {isAggregateView && filteredSchools.length > 0 && onSelectSchool && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200">
+            <h2 className="text-sm font-bold text-slate-900">
+              Buka Pusat Unduhan Per Sekolah ({filteredSchools.length})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Pilih sekolah untuk mengunduh laporan lengkap individual berkop sekolah tersebut.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="py-2.5 px-4 font-semibold">Sekolah</th>
+                  <th className="py-2.5 px-4 font-semibold">Jenjang</th>
+                  <th className="py-2.5 px-4 font-semibold">NPSN</th>
+                  <th className="py-2.5 px-4 font-semibold">Status Input</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {schoolPagination.items.map((s) => (
+                  <tr key={s.schoolId} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-4 font-semibold text-slate-900">{s.namaSekolah}</td>
+                    <td className="py-2.5 px-4 font-mono text-blue-700">{s.jenjang}</td>
+                    <td className="py-2.5 px-4 font-mono text-slate-700">{s.npsn || '-'}</td>
+                    <td className="py-2.5 px-4">
+                      <span
+                        className={`font-semibold ${
+                          s.hasDataForPeriode ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {s.hasDataForPeriode ? 'Sudah Input' : 'Belum Input'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onSelectSchool(s.schoolId)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Pilih Sekolah
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <TablePagination
+            page={schoolPagination.page}
+            pageSize={schoolPagination.pageSize}
+            totalItems={schoolPagination.totalItems}
+            totalPages={schoolPagination.totalPages}
+            startItem={schoolPagination.startItem}
+            endItem={schoolPagination.endItem}
+            hasPrev={schoolPagination.hasPrev}
+            hasNext={schoolPagination.hasNext}
+            onPageChange={schoolPagination.setPage}
+            onPageSizeChange={schoolPagination.setPageSize}
+            itemLabel="sekolah"
+          />
+        </div>
+      )}
     </div>
   );
 }
+

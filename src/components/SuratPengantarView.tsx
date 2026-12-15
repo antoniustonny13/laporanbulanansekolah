@@ -1,14 +1,24 @@
-import { FileDown, Lock } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { FileDown, Lock, Search, Eye, Plus } from 'lucide-react';
 import {
+  type JenjangFilter,
   type MonthlyReportData,
+  type SchoolSummaryItem,
   type SuratPengantar,
   calcSiswaTingkatTotals,
   formatPeriodeLabel,
 } from '../types/report';
+import { TablePagination, useTablePagination } from './TablePagination';
+import { resolveReportSignatories } from '../utils/reportDefaults';
 
 interface SuratPengantarViewProps {
   report: MonthlyReportData;
   canEdit: boolean;
+  isAggregateView?: boolean;
+  activeJenjang?: JenjangFilter;
+  filteredSchools?: SchoolSummaryItem[];
+  onSelectSchool?: (schoolId: string) => void;
+  onOpenDataEntry?: () => void;
   onChange: (next: SuratPengantar) => void;
   onExportPdf: () => void;
 }
@@ -16,11 +26,30 @@ interface SuratPengantarViewProps {
 export function SuratPengantarView({
   report,
   canEdit,
+  isAggregateView = false,
+  activeJenjang = 'ALL',
+  filteredSchools = [],
+  onSelectSchool,
+  onOpenDataEntry,
   onChange,
   onExportPdf,
 }: SuratPengantarViewProps) {
+  const [schoolQuery, setSchoolQuery] = useState('');
   const sp = report.suratPengantar;
   const id = report.identitas;
+  const sig = resolveReportSignatories(report);
+
+  const matchingSchools = useMemo(() => {
+    const q = schoolQuery.trim().toLowerCase();
+    if (!q) return filteredSchools;
+    return filteredSchools.filter(
+      (s) =>
+        s.namaSekolah.toLowerCase().includes(q) ||
+        s.npsn.toLowerCase().includes(q) ||
+        s.jenjang.toLowerCase().includes(q)
+    );
+  }, [filteredSchools, schoolQuery]);
+  const pagination = useTablePagination(matchingSchools);
 
   const setField = <K extends keyof SuratPengantar>(key: K, value: SuratPengantar[K]) => {
     if (!canEdit) return;
@@ -44,6 +73,142 @@ export function SuratPengantarView({
   ]
     .filter(Boolean)
     .join(', ');
+
+  if (isAggregateView) {
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-slate-500">
+              Dokumen Resmi Per Sekolah · {formatPeriodeLabel(report.periode)} ·{' '}
+              {activeJenjang === 'ALL' ? 'Semua Jenjang' : `Jenjang ${activeJenjang}`}
+            </p>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-0.5">
+              Surat Pengantar Laporan Bulanan
+            </h1>
+            <p className="text-xs text-slate-600 mt-1">
+              Surat Pengantar bersifat khusus per satuan pendidikan. Pilih atau tambah sekolah untuk mengisi dan mencetak Surat Pengantar resminya.
+            </p>
+          </div>
+          {onOpenDataEntry && (
+            <button
+              type="button"
+              onClick={onOpenDataEntry}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Buka Pengisian Surat
+            </button>
+          )}
+        </div>
+
+        <div className="relative max-w-sm w-full">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={schoolQuery}
+            onChange={(e) => {
+              setSchoolQuery(e.target.value);
+              pagination.setPage(1);
+            }}
+            placeholder="Cari nama sekolah atau NPSN..."
+            className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {matchingSchools.length === 0 ? (
+            <div className="p-10 text-center space-y-3">
+              <p className="text-sm text-slate-600">
+                Belum ada sekolah terdaftar pada filter jenjang ini.
+              </p>
+              {onOpenDataEntry && (
+                <button
+                  type="button"
+                  onClick={onOpenDataEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Sekolah &amp; Isi Surat
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <tr>
+                      <th className="py-2.5 px-4 font-semibold">No</th>
+                      <th className="py-2.5 px-4 font-semibold">Nama Sekolah</th>
+                      <th className="py-2.5 px-4 font-semibold">Jenjang</th>
+                      <th className="py-2.5 px-4 font-semibold">NPSN</th>
+                      <th className="py-2.5 px-4 font-semibold">Status Input</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Siswa / Guru</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pagination.items.map((s, idx) => (
+                      <tr key={s.schoolId} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-mono text-slate-500">
+                          {pagination.startIndex + idx + 1}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-slate-900">{s.namaSekolah}</td>
+                        <td className="py-3 px-4">
+                          <span className="inline-block px-2 py-0.5 text-[11px] font-mono font-semibold bg-blue-50 text-blue-800 rounded">
+                            {s.jenjang}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-700">{s.npsn || '-'}</td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`text-xs font-semibold ${
+                              s.hasDataForPeriode ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {s.hasDataForPeriode ? 'Sudah Input' : 'Belum Input'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {s.totalSiswa} / {s.totalGuru}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {onSelectSchool && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectSchool(s.schoolId)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Lihat Surat
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <TablePagination
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                totalItems={pagination.totalItems}
+                totalPages={pagination.totalPages}
+                startItem={pagination.startItem}
+                endItem={pagination.endItem}
+                hasPrev={pagination.hasPrev}
+                hasNext={pagination.hasNext}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                itemLabel="sekolah"
+              />
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -173,55 +338,60 @@ export function SuratPengantarView({
             />
           </div>
 
-          <div className="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nama Kepala Sekolah
-              </label>
-              <input
-                type="text"
-                disabled={!canEdit}
-                value={sp.namaKepalaSekolah}
-                onChange={(e) => setField('namaKepalaSekolah', e.target.value)}
-                placeholder="Nama lengkap & gelar"
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                NIP Kepala Sekolah
-              </label>
-              <input
-                type="text"
-                disabled={!canEdit}
-                value={sp.nipKepalaSekolah}
-                onChange={(e) => setField('nipKepalaSekolah', e.target.value)}
-                className={`${inputClass} font-mono`}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nama Operator Sekolah
-              </label>
-              <input
-                type="text"
-                disabled={!canEdit}
-                value={sp.namaOperator}
-                onChange={(e) => setField('namaOperator', e.target.value)}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                NIP / NUPTK Operator
-              </label>
-              <input
-                type="text"
-                disabled={!canEdit}
-                value={sp.nipOperator}
-                onChange={(e) => setField('nipOperator', e.target.value)}
-                className={`${inputClass} font-mono`}
-              />
+          <div className="pt-3 border-t border-slate-200 space-y-3">
+            <p className="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded-md px-3 py-2">
+              Data Kepala Sekolah, NIP, dan Operator Sekolah otomatis terisi dari menu Identitas Sekolah &amp; akun Operator terdaftar untuk seluruh ekspor PDF.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nama Kepala Sekolah
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={sp.namaKepalaSekolah || sig.namaKepalaSekolah}
+                  onChange={(e) => setField('namaKepalaSekolah', e.target.value)}
+                  placeholder="Nama lengkap & gelar"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  NIP Kepala Sekolah
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={sp.nipKepalaSekolah || sig.nipKepalaSekolah}
+                  onChange={(e) => setField('nipKepalaSekolah', e.target.value)}
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nama Operator Sekolah
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={sp.namaOperator || sig.namaOperator}
+                  onChange={(e) => setField('namaOperator', e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  NIP / NUPTK Operator
+                </label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={sp.nipOperator || sig.nipOperator}
+                  onChange={(e) => setField('nipOperator', e.target.value)}
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -317,10 +487,10 @@ export function SuratPengantarView({
               <p>Kepala Sekolah,</p>
               <div>
                 <p className="font-bold underline">
-                  {sp.namaKepalaSekolah || '(.......................................)'}
+                  {sig.namaKepalaSekolah || '(.......................................)'}
                 </p>
                 <p className="font-mono text-[11px] text-slate-600 mt-0.5">
-                  NIP. {sp.nipKepalaSekolah || '-'}
+                  NIP. {sig.nipKepalaSekolah || '-'}
                 </p>
               </div>
             </div>

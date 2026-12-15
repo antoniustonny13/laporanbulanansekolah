@@ -6,8 +6,9 @@ import type { AddressInfo } from 'net';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import {
   type IdentitasSekolah,
+  type JenjangFilter,
+  type JenjangSekolah,
   type MonthlyReportData,
-  type MonthlyTrendPoint,
   type OperatorAccount,
   type SheetSyncConfig,
   type SyncLogEntry,
@@ -17,15 +18,38 @@ import {
   createEmptyReport,
   formatPeriodeLabel,
 } from './src/types/report.ts';
+import {
+  type SchoolDataRecord,
+  aggregateSchoolReports,
+  buildSchoolSummary,
+  buildSingleSchoolReport,
+  computeSchoolTrends,
+  deriveSchoolId,
+  normalizeJenjang,
+  resolveAuthorizedSchoolScope,
+  sanitizeSchoolId,
+} from './src/utils/schoolScope.ts';
+import {
+  type RegisteredSchoolSignatories,
+  syncIdentitasToSuratPengantar,
+} from './src/utils/reportDefaults.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
   passwordSalt: string;
 }
 
+interface LegacyDatabaseSchema {
+  identitas?: IdentitasSekolah;
+  reportsByPeriode?: Record<string, Omit<MonthlyReportData, 'identitas'>>;
+  operators?: Partial<StoredOperator>[];
+  syncLogs?: SyncLogEntry[];
+  sheetConfig?: SheetSyncConfig;
+}
+
 interface DatabaseSchema {
-  identitas: IdentitasSekolah;
-  reportsByPeriode: Record<string, Omit<MonthlyReportData, 'identitas'>>;
+  version: 2;
+  schools: Record<string, SchoolDataRecord>;
   operators: StoredOperator[];
   syncLogs: SyncLogEntry[];
   sheetConfig: SheetSyncConfig;
@@ -52,6 +76,14 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const sessions = new Map<string, SessionRecord>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
+function defaultSheetConfig(title = 'Database Laporan Bulanan Satuan Pendidikan'): SheetSyncConfig {
+  return {
+    webAppUrl: '',
+    spreadsheetUrl: '',
+    spreadsheetTitle: title,
+  };
+}
+
 function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
   const actualSalt = salt || crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, actualSalt, 64).toString('hex');
@@ -68,16 +100,62 @@ function verifyPassword(password: string, salt: string, expectedHash: string): b
 
 function createEmptyDb(): DatabaseSchema {
   return {
-    identitas: createEmptyIdentitas(),
-    reportsByPeriode: {},
+    version: 2,
+    schools: {},
     operators: [],
     syncLogs: [],
-    sheetConfig: {
-      webAppUrl: '',
-      spreadsheetUrl: '',
-      spreadsheetTitle: 'Database Laporan Bulanan Satuan Pendidikan',
-    },
+    sheetConfig: defaultSheetConfig(),
   };
+}
+
+function ensureSchoolRecord(
+  database: DatabaseSchema,
+  params: {
+    schoolId: string;
+    jenjang?: JenjangSekolah;
+    npsn?: string;
+    namaSekolah?: string;
+  }
+): SchoolDataRecord {
+  const cleanId = sanitizeSchoolId(params.schoolId);
+  if (!cleanId) {
+    throw new Error('ID Sekolah tidak valid.');
+  }
+  const existing = database.schools[cleanId];
+  if (existing) {
+    if (params.jenjang && !existing.jenjang) {
+      existing.jenjang = params.jenjang;
+      existing.identitas.jenjang = params.jenjang;
+    }
+    if (params.npsn && !existing.identitas.npsn) {
+      existing.identitas.npsn = params.npsn;
+    }
+    if (params.namaSekolah && !existing.identitas.namaSekolah) {
+      existing.identitas.namaSekolah = params.namaSekolah;
+    }
+    return existing;
+  }
+
+  const jenjang = normalizeJenjang(params.jenjang, params.namaSekolah);
+  const record: SchoolDataRecord = {
+    schoolId: cleanId,
+    jenjang,
+    identitas: createEmptyIdentitas({
+      schoolId: cleanId,
+      jenjang,
+      npsn: params.npsn || '',
+      namaSekolah: params.namaSekolah || '',
+    }),
+    reportsByPeriode: {},
+    syncLogs: [],
+    sheetConfig: defaultSheetConfig(
+      params.namaSekolah
+        ? `Laporan Bulanan ${params.namaSekolah}`
+        : 'Database Laporan Bulanan Satuan Pendidikan'
+    ),
+  };
+  database.schools[cleanId] = record;
+  return record;
 }
 
 function loadDb(): DatabaseSchema {
@@ -86,30 +164,132 @@ function loadDb(): DatabaseSchema {
       return createEmptyDb();
     }
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
-    return {
-      identitas: parsed.identitas ?? createEmptyIdentitas(),
-      reportsByPeriode: parsed.reportsByPeriode ?? {},
-      operators: Array.isArray(parsed.operators) ? parsed.operators : [],
+    const parsed = JSON.parse(raw) as Partial<DatabaseSchema> & LegacyDatabaseSchema;
+
+    const database: DatabaseSchema = {
+      version: 2,
+      schools: {},
+      operators: [],
       syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
-      sheetConfig: parsed.sheetConfig ?? {
-        webAppUrl: '',
-        spreadsheetUrl: '',
-        spreadsheetTitle: 'Database Laporan Bulanan Satuan Pendidikan',
-      },
+      sheetConfig: parsed.sheetConfig ?? defaultSheetConfig(),
     };
+
+    // Load v2 schools if present
+    if (parsed.schools && typeof parsed.schools === 'object') {
+      for (const [key, rawSchool] of Object.entries(parsed.schools)) {
+        const sid = sanitizeSchoolId(rawSchool?.schoolId || key);
+        if (!sid) continue;
+        const jenjang = normalizeJenjang(
+          rawSchool?.jenjang || rawSchool?.identitas?.jenjang,
+          rawSchool?.identitas?.namaSekolah
+        );
+        database.schools[sid] = {
+          schoolId: sid,
+          jenjang,
+          identitas: {
+            ...createEmptyIdentitas({ schoolId: sid, jenjang }),
+            ...(rawSchool?.identitas || {}),
+            schoolId: sid,
+            jenjang,
+          },
+          reportsByPeriode: rawSchool?.reportsByPeriode ?? {},
+          syncLogs: Array.isArray(rawSchool?.syncLogs) ? rawSchool.syncLogs : [],
+          sheetConfig: rawSchool?.sheetConfig ?? defaultSheetConfig(),
+          updatedAt: rawSchool?.updatedAt,
+        };
+      }
+    } else if (
+      parsed.identitas?.namaSekolah ||
+      parsed.identitas?.npsn ||
+      (parsed.reportsByPeriode && Object.keys(parsed.reportsByPeriode).length > 0)
+    ) {
+      // Backward-compatible migration from v1 single-school schema
+      const legacyId = deriveSchoolId({
+        npsn: parsed.identitas?.npsn,
+        namaSekolah: parsed.identitas?.namaSekolah,
+        fallbackSeed: 'utama',
+      });
+      const legacyJenjang = normalizeJenjang(
+        parsed.identitas?.jenjang,
+        parsed.identitas?.namaSekolah
+      );
+      database.schools[legacyId] = {
+        schoolId: legacyId,
+        jenjang: legacyJenjang,
+        identitas: {
+          ...createEmptyIdentitas({ schoolId: legacyId, jenjang: legacyJenjang }),
+          ...(parsed.identitas || {}),
+          schoolId: legacyId,
+          jenjang: legacyJenjang,
+        },
+        reportsByPeriode: parsed.reportsByPeriode ?? {},
+        syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
+        sheetConfig: parsed.sheetConfig ?? defaultSheetConfig(),
+      };
+    }
+
+    // Load and normalize operators with schoolId ownership
+    const rawOps = Array.isArray(parsed.operators) ? parsed.operators : [];
+    const firstSchoolId = Object.keys(database.schools)[0] || '';
+    for (const rawOp of rawOps) {
+      if (!rawOp?.id || !rawOp?.username) continue;
+      const role: UserRole = VALID_ROLES.includes(rawOp.peran as UserRole)
+        ? (rawOp.peran as UserRole)
+        : 'operator_sekolah';
+
+      let opSchoolId = '';
+      let opJenjang: JenjangSekolah | undefined = undefined;
+      if (role !== 'admin_dinas') {
+        opSchoolId =
+          sanitizeSchoolId(rawOp.schoolId) ||
+          (rawOp.npsn || rawOp.namaSekolah
+            ? deriveSchoolId({
+                npsn: rawOp.npsn,
+                namaSekolah: rawOp.namaSekolah,
+                fallbackSeed: rawOp.username,
+              })
+            : firstSchoolId || deriveSchoolId({ fallbackSeed: rawOp.username }));
+        opJenjang = normalizeJenjang(rawOp.jenjang, rawOp.namaSekolah);
+        ensureSchoolRecord(database, {
+          schoolId: opSchoolId,
+          jenjang: opJenjang,
+          npsn: rawOp.npsn,
+          namaSekolah: rawOp.namaSekolah,
+        });
+      }
+
+      database.operators.push({
+        id: rawOp.id,
+        username: rawOp.username,
+        email: rawOp.email || `${rawOp.username}@satdik.sch.id`,
+        nama: rawOp.nama || rawOp.username,
+        peran: role,
+        schoolId: opSchoolId,
+        jenjang: opJenjang,
+        npsn: rawOp.npsn || '',
+        namaSekolah: rawOp.namaSekolah || '',
+        jabatan: rawOp.jabatan || '',
+        aktif: rawOp.aktif !== false,
+        createdAt: rawOp.createdAt,
+        lastLoginAt: rawOp.lastLoginAt,
+        passwordHash: rawOp.passwordHash || '',
+        passwordSalt: rawOp.passwordSalt || '',
+      });
+    }
+
+    return database;
   } catch {
     return createEmptyDb();
   }
 }
 
-function saveDb(db: DatabaseSchema) {
+function saveDb(database: DatabaseSchema) {
   if (!DB_FILE.startsWith(DATA_DIR + path.sep)) {
     throw new Error('Invalid database path');
   }
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+  fs.writeFileSync(tmpFile, JSON.stringify(database, null, 2), 'utf-8');
   fs.renameSync(tmpFile, DB_FILE);
 }
 
@@ -131,6 +311,8 @@ function sanitizeUser(op: StoredOperator): OperatorAccount {
     email: op.email,
     nama: op.nama,
     peran: op.peran,
+    schoolId: op.schoolId || '',
+    jenjang: op.jenjang,
     npsn: op.npsn,
     namaSekolah: op.namaSekolah || '',
     jabatan: op.jabatan,
@@ -144,52 +326,20 @@ function isValidPeriode(p: string): boolean {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(p);
 }
 
-function getOrBuildReport(periode: string): MonthlyReportData {
-  const stored = db.reportsByPeriode[periode];
-  if (stored) {
-    return {
-      ...stored,
-      periode,
-      identitas: db.identitas,
-    };
-  }
-  const empty = createEmptyReport(periode);
-  empty.identitas = db.identitas;
-  return empty;
+function getAllSchoolsList(): SchoolDataRecord[] {
+  return Object.values(db.schools);
 }
 
-function computeMonthlyTrends(): MonthlyTrendPoint[] {
-  const points: MonthlyTrendPoint[] = [];
-  for (const [periode, rep] of Object.entries(db.reportsByPeriode)) {
-    if (!rep.siswaTingkat || rep.siswaTingkat.length === 0) continue;
-    const agg: MonthlyTrendPoint = {
-      periode,
-      label: formatPeriodeLabel(periode),
-      awalTotal: 0,
-      masukTotal: 0,
-      keluarTotal: 0,
-      akhirL: 0,
-      akhirP: 0,
-      akhirTotal: 0,
-      totalRombel: 0,
-    };
-    for (const row of rep.siswaTingkat) {
-      const t = calcSiswaTingkatTotals(row);
-      agg.awalTotal += t.awalTotal;
-      agg.masukTotal += t.masukTotal;
-      agg.keluarTotal += t.keluarTotal;
-      agg.akhirL += t.akhirL;
-      agg.akhirP += t.akhirP;
-      agg.akhirTotal += t.akhirTotal;
-      agg.totalRombel += row.jumlahRombel;
-    }
-    points.push(agg);
-  }
-  return points.sort((a, b) => a.periode.localeCompare(b.periode));
-}
-
-function getAvailablePeriods(): string[] {
-  return Object.keys(db.reportsByPeriode).sort((a, b) => b.localeCompare(a));
+function getRegisteredSchoolSignatories(schoolId: string): RegisteredSchoolSignatories {
+  const schoolOps = db.operators.filter((o) => o.schoolId === schoolId && o.aktif);
+  const operatorAcc =
+    schoolOps.find((o) => o.peran === 'operator_sekolah') ||
+    schoolOps.find((o) => o.peran === 'operator_sarpras');
+  const kepsekAcc = schoolOps.find((o) => o.peran === 'kepala_sekolah');
+  return {
+    namaOperator: operatorAcc?.nama || '',
+    namaKepalaSekolah: kepsekAcc?.nama || '',
+  };
 }
 
 // Strict SSRF-safe validation for Google Apps Script Web App URLs
@@ -205,7 +355,9 @@ function validateAppsScriptUrl(rawUrl: string): URL {
   }
   const allowedHosts = new Set(['script.google.com', 'script.googleusercontent.com']);
   if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
-    throw new Error('Host tidak diizinkan. Gunakan URL resmi https://script.google.com/macros/s/.../exec.');
+    throw new Error(
+      'Host tidak diizinkan. Gunakan URL resmi https://script.google.com/macros/s/.../exec.'
+    );
   }
   return parsed;
 }
@@ -220,16 +372,15 @@ function validateSpreadsheetDisplayUrl(rawUrl: string): string {
     throw new Error('URL Google Sheets tidak valid.');
   }
   if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'docs.google.com') {
-    throw new Error('Tautan spreadsheet harus berasal dari https://docs.google.com/spreadsheets/...');
+    throw new Error(
+      'Tautan spreadsheet harus berasal dari https://docs.google.com/spreadsheets/...'
+    );
   }
   return parsed.toString();
 }
 
 // Safe fetch following Google Apps Script 302 redirects ONLY to allowlisted Google hosts
-async function safeAppsScriptFetch(
-  targetUrl: string,
-  init: RequestInit
-): Promise<any> {
+async function safeAppsScriptFetch(targetUrl: string, init: RequestInit): Promise<any> {
   const currentUrl = validateAppsScriptUrl(targetUrl).toString();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
@@ -246,7 +397,6 @@ async function safeAppsScriptFetch(
       const loc = res.headers.get('location');
       if (!loc) break;
       const nextUrl = validateAppsScriptUrl(loc).toString();
-      // Apps Script redirects POST responses to GET on script.googleusercontent.com
       res = await fetch(nextUrl, {
         method: 'GET',
         redirect: 'manual',
@@ -305,7 +455,9 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.currentUser || req.currentUser.peran !== 'admin_dinas') {
-    res.status(403).json({ error: 'Akses ditolak. Hanya Admin Dinas / Koordinator yang diizinkan.' });
+    res
+      .status(403)
+      .json({ error: 'Akses ditolak. Hanya Admin Dinas / Koordinator yang diizinkan.' });
     return;
   }
   next();
@@ -318,10 +470,11 @@ export async function startServer() {
   // --- AUTH ROUTES ---
   app.get('/api/auth/status', (_req, res) => {
     const hasAdmin = db.operators.some((o) => o.peran === 'admin_dinas' && o.aktif);
+    const admin = db.operators.find((o) => o.peran === 'admin_dinas');
     res.json({
       needsSetup: !hasAdmin,
       totalUsers: db.operators.length,
-      schoolName: db.identitas.namaSekolah || '',
+      schoolName: admin?.namaSekolah || 'Portal SIMLAPOR Satdik',
     });
   });
 
@@ -343,7 +496,8 @@ export async function startServer() {
 
     if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) {
       res.status(400).json({
-        error: 'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
+        error:
+          'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
       });
       return;
     }
@@ -358,15 +512,19 @@ export async function startServer() {
 
     const { hash, salt } = hashPassword(cleanPass);
     const nowIso = new Date().toISOString();
+    const cleanNpsn = String(npsn || '').trim().slice(0, 20);
+    const cleanSekolah = String(namaSekolah || '').trim().slice(0, 120);
+
     const newAdmin: StoredOperator = {
       id: `op-${crypto.randomUUID().slice(0, 8)}`,
       username: cleanUser,
       email: cleanEmail || `${cleanUser}@satdik.sch.id`,
       nama: cleanNama,
       peran: 'admin_dinas',
-      npsn: String(npsn || '').trim().slice(0, 20),
-      namaSekolah: String(namaSekolah || '').trim().slice(0, 120),
-      jabatan: 'Admin Pengelola Laporan Bulanan',
+      schoolId: '',
+      npsn: cleanNpsn,
+      namaSekolah: cleanSekolah,
+      jabatan: 'Admin Dinas / Koordinator',
       aktif: true,
       createdAt: nowIso,
       lastLoginAt: nowIso,
@@ -375,11 +533,17 @@ export async function startServer() {
     };
 
     db.operators.push(newAdmin);
-    if (newAdmin.npsn && !db.identitas.npsn) {
-      db.identitas.npsn = newAdmin.npsn;
-    }
-    if (newAdmin.namaSekolah && !db.identitas.namaSekolah) {
-      db.identitas.namaSekolah = newAdmin.namaSekolah;
+    if (cleanNpsn || cleanSekolah) {
+      const initialSchoolId = deriveSchoolId({
+        npsn: cleanNpsn,
+        namaSekolah: cleanSekolah,
+        fallbackSeed: 'utama',
+      });
+      ensureSchoolRecord(db, {
+        schoolId: initialSchoolId,
+        npsn: cleanNpsn,
+        namaSekolah: cleanSekolah,
+      });
     }
     saveDb(db);
 
@@ -393,7 +557,9 @@ export async function startServer() {
   });
 
   app.post('/api/auth/login', (req, res) => {
-    const identifier = String(req.body?.identifier || req.body?.username || '').trim().toLowerCase();
+    const identifier = String(req.body?.identifier || req.body?.username || '')
+      .trim()
+      .toLowerCase();
     const password = String(req.body?.password || '');
 
     if (!identifier || !password) {
@@ -473,25 +639,39 @@ export async function startServer() {
     res.json({ ok: true });
   });
 
-  // --- OPERATOR USER MANAGEMENT ROUTES ---
-  app.get('/api/users', requireAuth, (_req, res) => {
+  // --- OPERATOR USER MANAGEMENT ROUTES (STRICTLY ADMIN DINAS ONLY) ---
+  app.get('/api/users', requireAuth, requireAdmin, (_req, res) => {
     res.json({
       operators: db.operators.map(sanitizeUser),
     });
   });
 
   app.post('/api/users', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
-    const { username, email, nama, peran, npsn, namaSekolah, jabatan, password, aktif } =
-      req.body ?? {};
+    const {
+      username,
+      email,
+      nama,
+      peran,
+      schoolId,
+      jenjang,
+      npsn,
+      namaSekolah,
+      jabatan,
+      password,
+      aktif,
+    } = req.body ?? {};
     const cleanUser = String(username || '').trim().toLowerCase();
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanNama = String(nama || '').trim();
     const cleanPass = String(password || '');
     const cleanRole = VALID_ROLES.includes(peran) ? (peran as UserRole) : 'operator_sekolah';
+    const cleanNpsn = String(npsn || '').trim().slice(0, 20);
+    const cleanSekolah = String(namaSekolah || '').trim().slice(0, 120);
 
     if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) {
       res.status(400).json({
-        error: 'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
+        error:
+          'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
       });
       return;
     }
@@ -512,6 +692,38 @@ export async function startServer() {
       return;
     }
 
+    let resolvedSchoolId = '';
+    let resolvedJenjang: JenjangSekolah | undefined = undefined;
+    if (cleanRole !== 'admin_dinas') {
+      if (!schoolId && !cleanNpsn && !cleanSekolah) {
+        res.status(400).json({
+          error:
+            'Akun tingkat sekolah wajib memiliki ID Sekolah, NPSN, atau Nama Satuan Pendidikan agar kepemilikan data terisolasi.',
+        });
+        return;
+      }
+      resolvedSchoolId = deriveSchoolId({
+        schoolId: String(schoolId || ''),
+        npsn: cleanNpsn,
+        namaSekolah: cleanSekolah,
+        fallbackSeed: cleanUser,
+      });
+      resolvedJenjang = normalizeJenjang(jenjang, cleanSekolah);
+      const schoolRec = ensureSchoolRecord(db, {
+        schoolId: resolvedSchoolId,
+        jenjang: resolvedJenjang,
+        npsn: cleanNpsn,
+        namaSekolah: cleanSekolah,
+      });
+      // Sync school profile jenjang/name/npsn when newly created or updated
+      schoolRec.jenjang = resolvedJenjang;
+      schoolRec.identitas.jenjang = resolvedJenjang;
+      if (cleanNpsn && !schoolRec.identitas.npsn) schoolRec.identitas.npsn = cleanNpsn;
+      if (cleanSekolah && !schoolRec.identitas.namaSekolah) {
+        schoolRec.identitas.namaSekolah = cleanSekolah;
+      }
+    }
+
     const { hash, salt } = hashPassword(cleanPass);
     const created: StoredOperator = {
       id: `op-${crypto.randomUUID().slice(0, 8)}`,
@@ -519,8 +731,10 @@ export async function startServer() {
       email: cleanEmail || `${cleanUser}@satdik.sch.id`,
       nama: cleanNama,
       peran: cleanRole,
-      npsn: String(npsn || '').trim().slice(0, 20),
-      namaSekolah: String(namaSekolah || '').trim().slice(0, 120),
+      schoolId: resolvedSchoolId,
+      jenjang: resolvedJenjang,
+      npsn: cleanNpsn,
+      namaSekolah: cleanSekolah,
       jabatan: String(jabatan || 'Operator Sekolah').trim().slice(0, 100),
       aktif: aktif !== false,
       createdAt: new Date().toISOString(),
@@ -540,12 +754,12 @@ export async function startServer() {
       return;
     }
 
-    const { nama, email, peran, npsn, namaSekolah, jabatan, aktif } = req.body ?? {};
+    const { nama, email, peran, schoolId, jenjang, npsn, namaSekolah, jabatan, aktif } =
+      req.body ?? {};
     const nextRole =
       peran !== undefined && VALID_ROLES.includes(peran) ? (peran as UserRole) : target.peran;
     const nextAktif = typeof aktif === 'boolean' ? aktif : target.aktif;
 
-    // Prevent locking out the last active admin
     const isDemotingOrDisablingAdmin =
       target.peran === 'admin_dinas' && (nextRole !== 'admin_dinas' || !nextAktif);
     if (isDemotingOrDisablingAdmin) {
@@ -577,7 +791,31 @@ export async function startServer() {
     target.peran = nextRole;
     target.aktif = nextAktif;
 
-    // Revoke sessions if user was deactivated
+    if (nextRole === 'admin_dinas') {
+      target.schoolId = '';
+      target.jenjang = undefined;
+    } else {
+      const nextSchoolId = deriveSchoolId({
+        schoolId: typeof schoolId === 'string' && schoolId.trim() ? schoolId : target.schoolId,
+        npsn: target.npsn,
+        namaSekolah: target.namaSekolah,
+        fallbackSeed: target.username,
+      });
+      const nextJenjang = normalizeJenjang(jenjang || target.jenjang, target.namaSekolah);
+      target.schoolId = nextSchoolId;
+      target.jenjang = nextJenjang;
+      const schoolRec = ensureSchoolRecord(db, {
+        schoolId: nextSchoolId,
+        jenjang: nextJenjang,
+        npsn: target.npsn,
+        namaSekolah: target.namaSekolah,
+      });
+      schoolRec.jenjang = nextJenjang;
+      schoolRec.identitas.jenjang = nextJenjang;
+      if (target.npsn) schoolRec.identitas.npsn = target.npsn;
+      if (target.namaSekolah) schoolRec.identitas.namaSekolah = target.namaSekolah;
+    }
+
     if (!target.aktif) {
       for (const [tok, sess] of sessions.entries()) {
         if (sess.userId === target.id) sessions.delete(tok);
@@ -588,29 +826,33 @@ export async function startServer() {
     res.json({ operator: sanitizeUser(target) });
   });
 
-  app.post('/api/users/:id/reset-password', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
-    const target = db.operators.find((o) => o.id === req.params.id);
-    if (!target) {
-      res.status(404).json({ error: 'Pengguna operator tidak ditemukan.' });
-      return;
-    }
-    const newPassword = String(req.body?.newPassword || '');
-    if (newPassword.length < 6 || newPassword.length > 128) {
-      res.status(400).json({ error: 'Kata sandi baru minimal 6 karakter.' });
-      return;
-    }
-    const { hash, salt } = hashPassword(newPassword);
-    target.passwordHash = hash;
-    target.passwordSalt = salt;
-    // Invalidate existing sessions for target user
-    for (const [tok, sess] of sessions.entries()) {
-      if (sess.userId === target.id && tok !== req.sessionToken) {
-        sessions.delete(tok);
+  app.post(
+    '/api/users/:id/reset-password',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const target = db.operators.find((o) => o.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Pengguna operator tidak ditemukan.' });
+        return;
       }
+      const newPassword = String(req.body?.newPassword || '');
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        res.status(400).json({ error: 'Kata sandi baru minimal 6 karakter.' });
+        return;
+      }
+      const { hash, salt } = hashPassword(newPassword);
+      target.passwordHash = hash;
+      target.passwordSalt = salt;
+      for (const [tok, sess] of sessions.entries()) {
+        if (sess.userId === target.id && tok !== req.sessionToken) {
+          sessions.delete(tok);
+        }
+      }
+      saveDb(db);
+      res.json({ ok: true });
     }
-    saveDb(db);
-    res.json({ ok: true });
-  });
+  );
 
   app.delete('/api/users/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
     const idx = db.operators.findIndex((o) => o.id === req.params.id);
@@ -640,19 +882,135 @@ export async function startServer() {
     res.json({ ok: true });
   });
 
-  // --- MONTHLY REPORT ROUTES ---
-  app.get('/api/reports/:periode', requireAuth, (req, res) => {
+  // --- SCHOOL DIRECTORY ROUTE (ADMIN DINAS) ---
+  app.post('/api/schools', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const {
+      namaSekolah,
+      npsn,
+      jenjang,
+      namaKepalaSekolah,
+      nipKepalaSekolah,
+      periode,
+    } = req.body ?? {};
+    const cleanSekolah = String(namaSekolah || '').trim().slice(0, 120);
+    const cleanNpsn = String(npsn || '').trim().slice(0, 20);
+    const cleanKepsek = String(namaKepalaSekolah || '').trim().slice(0, 120);
+    const cleanNipKepsek = String(nipKepalaSekolah || '').trim().slice(0, 40);
+
+    if (cleanSekolah.length < 2) {
+      res.status(400).json({ error: 'Nama Satuan Pendidikan wajib diisi (minimal 2 karakter).' });
+      return;
+    }
+
+    const resolvedJenjang = normalizeJenjang(jenjang, cleanSekolah);
+    const resolvedSchoolId = deriveSchoolId({
+      npsn: cleanNpsn,
+      namaSekolah: cleanSekolah,
+      fallbackSeed: crypto.randomUUID().slice(0, 6),
+    });
+
+    const school = ensureSchoolRecord(db, {
+      schoolId: resolvedSchoolId,
+      jenjang: resolvedJenjang,
+      npsn: cleanNpsn,
+      namaSekolah: cleanSekolah,
+    });
+    school.jenjang = resolvedJenjang;
+    school.identitas.jenjang = resolvedJenjang;
+    school.identitas.namaSekolah = cleanSekolah;
+    if (cleanNpsn) school.identitas.npsn = cleanNpsn;
+    if (cleanKepsek) school.identitas.namaKepalaSekolah = cleanKepsek;
+    if (cleanNipKepsek) school.identitas.nipKepalaSekolah = cleanNipKepsek;
+    school.updatedAt = new Date().toISOString();
+
+    saveDb(db);
+    const targetPeriode = isValidPeriode(String(periode || ''))
+      ? String(periode)
+      : `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+
+    res.status(201).json({
+      schoolId: school.schoolId,
+      school: buildSchoolSummary(school, targetPeriode),
+    });
+  });
+
+  // --- MONTHLY REPORT ROUTES (STRICT SCHOOL OWNERSHIP ISOLATION) ---
+  app.get('/api/reports/:periode', requireAuth, (req: AuthedRequest, res) => {
     const periode = String(req.params.periode || '');
     if (!isValidPeriode(periode)) {
       res.status(400).json({ error: 'Format periode harus YYYY-MM.' });
       return;
     }
+
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.query.schoolId || ''),
+        String(req.query.jenjang || '')
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
+
+    const isAdmin = req.currentUser!.peran === 'admin_dinas';
+
+    if (scope.mode === 'aggregate') {
+      const agg = aggregateSchoolReports(getAllSchoolsList(), periode, scope.jenjangFilter);
+      res.json({
+        report: agg.report,
+        monthlyTrends: agg.monthlyTrends,
+        availablePeriods: agg.availablePeriods,
+        syncLogs: agg.syncLogs,
+        sheetConfig: db.sheetConfig,
+        scopeMode: 'aggregate',
+        activeSchoolId: 'ALL',
+        activeJenjang: scope.jenjangFilter,
+        schools: agg.allSummaries,
+        filteredSchools: agg.filteredSummaries,
+      });
+      return;
+    }
+
+    // Single-school mode (forced for school roles, optional for admin_dinas)
+    let school = db.schools[scope.schoolId];
+    if (!school) {
+      if (isAdmin) {
+        res.status(404).json({ error: 'Data satuan pendidikan yang dipilih tidak ditemukan.' });
+        return;
+      }
+      school = ensureSchoolRecord(db, {
+        schoolId: scope.schoolId,
+        jenjang: req.currentUser!.jenjang,
+        npsn: req.currentUser!.npsn,
+        namaSekolah: req.currentUser!.namaSekolah,
+      });
+      saveDb(db);
+    }
+
+    const allSummaries = isAdmin
+      ? getAllSchoolsList()
+          .map((s) => buildSchoolSummary(s, periode))
+          .sort((a, b) => a.namaSekolah.localeCompare(b.namaSekolah))
+      : [];
+    const filteredSummaries = isAdmin
+      ? allSummaries.filter(
+          (s) => scope.jenjangFilter === 'ALL' || s.jenjang === scope.jenjangFilter
+        )
+      : [];
+
     res.json({
-      report: getOrBuildReport(periode),
-      monthlyTrends: computeMonthlyTrends(),
-      availablePeriods: getAvailablePeriods(),
-      syncLogs: db.syncLogs.slice(0, 40),
-      sheetConfig: db.sheetConfig,
+      report: buildSingleSchoolReport(school, periode, getRegisteredSchoolSignatories(school.schoolId)),
+      monthlyTrends: computeSchoolTrends([school]),
+      availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
+      syncLogs: school.syncLogs.slice(0, 40),
+      sheetConfig: school.sheetConfig,
+      scopeMode: 'single',
+      activeSchoolId: school.schoolId,
+      activeJenjang: isAdmin ? scope.jenjangFilter : (school.jenjang as JenjangFilter),
+      schools: allSummaries,
+      filteredSchools: filteredSummaries,
     });
   });
 
@@ -668,16 +1026,82 @@ export async function startServer() {
       return;
     }
 
-    const role = req.currentUser!.peran;
-    const existing = getOrBuildReport(periode);
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.body?.schoolId || req.query.schoolId || ''),
+        ''
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
 
-    // Server-side RBAC field merging so roles can only modify permitted sections
+    if (scope.mode !== 'single') {
+      res.status(400).json({
+        error: 'Pilih salah satu satuan pendidikan terlebih dahulu sebelum menyimpan perubahan.',
+      });
+      return;
+    }
+
+    let school = db.schools[scope.schoolId];
+    if (!school) {
+      if (req.currentUser!.peran === 'admin_dinas') {
+        res.status(404).json({ error: 'Satuan pendidikan tidak ditemukan.' });
+        return;
+      }
+      school = ensureSchoolRecord(db, {
+        schoolId: scope.schoolId,
+        jenjang: req.currentUser!.jenjang,
+        npsn: req.currentUser!.npsn,
+        namaSekolah: req.currentUser!.namaSekolah,
+      });
+    }
+
+    const role = req.currentUser!.peran;
+    const registeredSignatories = getRegisteredSchoolSignatories(school.schoolId);
+    const existing = buildSingleSchoolReport(school, periode, registeredSignatories);
+
+    const nextIdentitas: IdentitasSekolah =
+      role === 'admin_dinas' || role === 'operator_sekolah'
+        ? {
+            ...existing.identitas,
+            ...(incoming.identitas ?? {}),
+            schoolId: school.schoolId,
+            jenjang: normalizeJenjang(
+              incoming.identitas?.jenjang || school.jenjang,
+              incoming.identitas?.namaSekolah || school.identitas.namaSekolah
+            ),
+          }
+        : { ...existing.identitas };
+
+    const rawNextSurat =
+      role === 'admin_dinas' || role === 'operator_sekolah' || role === 'kepala_sekolah'
+        ? incoming.suratPengantar ?? existing.suratPengantar
+        : existing.suratPengantar;
+
+    const syncedSurat = syncIdentitasToSuratPengantar(
+      existing.identitas,
+      nextIdentitas,
+      rawNextSurat
+    );
+
+    // If Kepala Sekolah fills/updates signatories in Surat Pengantar and Identitas is empty, mirror to school profile
+    if (role === 'kepala_sekolah') {
+      if (!nextIdentitas.namaKepalaSekolah && syncedSurat.namaKepalaSekolah) {
+        nextIdentitas.namaKepalaSekolah = syncedSurat.namaKepalaSekolah;
+      }
+      if (!nextIdentitas.nipKepalaSekolah && syncedSurat.nipKepalaSekolah) {
+        nextIdentitas.nipKepalaSekolah = syncedSurat.nipKepalaSekolah;
+      }
+    }
+
     const nextReport: MonthlyReportData = {
       periode,
-      identitas:
-        role === 'admin_dinas' || role === 'operator_sekolah'
-          ? incoming.identitas ?? existing.identitas
-          : existing.identitas,
+      schoolId: school.schoolId,
+      jenjang: nextIdentitas.jenjang || school.jenjang,
+      identitas: nextIdentitas,
       siswaTingkat:
         role === 'admin_dinas' || role === 'operator_sekolah'
           ? Array.isArray(incoming.siswaTingkat)
@@ -726,21 +1150,30 @@ export async function startServer() {
             ? incoming.saprasSarana
             : existing.saprasSarana
           : existing.saprasSarana,
-      suratPengantar:
-        role === 'admin_dinas' || role === 'operator_sekolah' || role === 'kepala_sekolah'
-          ? incoming.suratPengantar ?? existing.suratPengantar
-          : existing.suratPengantar,
+      suratPengantar: syncedSurat,
     };
 
-    db.identitas = nextReport.identitas;
+    school.identitas = nextIdentitas;
+    school.jenjang = nextIdentitas.jenjang || school.jenjang;
+    school.updatedAt = new Date().toISOString();
     const { identitas: _omit, ...periodPayload } = nextReport;
-    db.reportsByPeriode[periode] = periodPayload;
+    school.reportsByPeriode[periode] = periodPayload;
+
+    // Keep linked school operators' displayed schoolName/jenjang/npsn fresh
+    for (const op of db.operators) {
+      if (op.schoolId === school.schoolId) {
+        op.jenjang = school.jenjang;
+        if (nextIdentitas.namaSekolah) op.namaSekolah = nextIdentitas.namaSekolah;
+        if (nextIdentitas.npsn) op.npsn = nextIdentitas.npsn;
+      }
+    }
+
     saveDb(db);
 
     res.json({
-      report: nextReport,
-      monthlyTrends: computeMonthlyTrends(),
-      availablePeriods: getAvailablePeriods(),
+      report: buildSingleSchoolReport(school, periode, registeredSignatories),
+      monthlyTrends: computeSchoolTrends([school]),
+      availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
     });
   });
 
@@ -750,15 +1183,39 @@ export async function startServer() {
       res.status(403).json({ error: 'Peran Anda tidak diizinkan menyalin data antar periode.' });
       return;
     }
+
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.body?.schoolId || req.query.schoolId || ''),
+        ''
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
+
+    if (scope.mode !== 'single') {
+      res.status(400).json({ error: 'Pilih salah satu sekolah untuk menyalin data.' });
+      return;
+    }
+
+    const school = db.schools[scope.schoolId];
+    if (!school) {
+      res.status(404).json({ error: 'Satuan pendidikan tidak ditemukan.' });
+      return;
+    }
+
     const targetPeriode = String(req.params.periode || '');
     const sourcePeriode = String(req.body?.sourcePeriode || '');
     if (!isValidPeriode(targetPeriode) || !isValidPeriode(sourcePeriode)) {
       res.status(400).json({ error: 'Format periode tidak valid.' });
       return;
     }
-    const source = db.reportsByPeriode[sourcePeriode];
+    const source = school.reportsByPeriode[sourcePeriode];
     if (!source) {
-      res.status(404).json({ error: 'Data periode sumber tidak ditemukan.' });
+      res.status(404).json({ error: 'Data periode sumber tidak ditemukan pada sekolah ini.' });
       return;
     }
 
@@ -768,25 +1225,30 @@ export async function startServer() {
         ...r,
         awalL: t.akhirL,
         awalP: t.akhirP,
-        masukL: 0,
-        masukP: 0,
-        keluarL: 0,
-        keluarP: 0,
+        masukL: null,
+        masukP: null,
+        keluarL: null,
+        keluarP: null,
       };
     });
 
-    const targetBase = createEmptyReport(targetPeriode);
-    db.reportsByPeriode[targetPeriode] = {
+    const targetBase = createEmptyReport(targetPeriode, {
+      schoolId: school.schoolId,
+      jenjang: school.jenjang,
+    });
+    school.reportsByPeriode[targetPeriode] = {
       periode: targetPeriode,
+      schoolId: school.schoolId,
+      jenjang: school.jenjang,
       siswaTingkat: rolledTingkat,
       siswaAgama: source.siswaAgama,
       siswaOap: source.siswaOap,
       siswaDoMengulang: source.siswaDoMengulang.map((r) => ({
         ...r,
-        doL: 0,
-        doP: 0,
-        mengulangL: 0,
-        mengulangP: 0,
+        doL: null,
+        doP: null,
+        mengulangL: null,
+        mengulangP: null,
       })),
       guru: source.guru,
       tendik: source.tendik,
@@ -794,17 +1256,33 @@ export async function startServer() {
       saprasSarana: source.saprasSarana,
       suratPengantar: targetBase.suratPengantar,
     };
+    school.updatedAt = new Date().toISOString();
     saveDb(db);
 
     res.json({
-      report: getOrBuildReport(targetPeriode),
-      monthlyTrends: computeMonthlyTrends(),
-      availablePeriods: getAvailablePeriods(),
+      report: buildSingleSchoolReport(school, targetPeriode, getRegisteredSchoolSignatories(school.schoolId)),
+      monthlyTrends: computeSchoolTrends([school]),
+      availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
     });
   });
 
-  // --- GOOGLE SHEETS APPS SCRIPT SYNC ROUTES (NO GOOGLE SIGN-IN REQUIRED) ---
-  app.get('/api/sheets/config', requireAuth, (_req, res) => {
+  // --- GOOGLE SHEETS APPS SCRIPT SYNC ROUTES (SCOPED PER SCHOOL) ---
+  app.get('/api/sheets/config', requireAuth, (req: AuthedRequest, res) => {
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.query.schoolId || ''),
+        ''
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
+    if (scope.mode === 'single' && db.schools[scope.schoolId]) {
+      res.json({ sheetConfig: db.schools[scope.schoolId].sheetConfig });
+      return;
+    }
     res.json({ sheetConfig: db.sheetConfig });
   });
 
@@ -816,6 +1294,19 @@ export async function startServer() {
       });
       return;
     }
+
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.body?.schoolId || ''),
+        ''
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
+
     const webAppUrlRaw = String(req.body?.webAppUrl || '').trim();
     const spreadsheetUrlRaw = String(req.body?.spreadsheetUrl || '').trim();
     const spreadsheetTitle = String(req.body?.spreadsheetTitle || '').trim().slice(0, 140);
@@ -823,15 +1314,28 @@ export async function startServer() {
     try {
       const validWebApp = webAppUrlRaw ? validateAppsScriptUrl(webAppUrlRaw).toString() : '';
       const validSheetUrl = validateSpreadsheetDisplayUrl(spreadsheetUrlRaw);
-      db.sheetConfig = {
+      const nextCfg: SheetSyncConfig = {
         webAppUrl: validWebApp,
         spreadsheetUrl: validSheetUrl,
         spreadsheetTitle: spreadsheetTitle || 'Database Laporan Bulanan Satuan Pendidikan',
         updatedAt: new Date().toISOString(),
         updatedBy: req.currentUser!.username,
       };
+      if (scope.mode === 'single') {
+        const school =
+          db.schools[scope.schoolId] ||
+          ensureSchoolRecord(db, {
+            schoolId: scope.schoolId,
+            jenjang: req.currentUser!.jenjang,
+            npsn: req.currentUser!.npsn,
+            namaSekolah: req.currentUser!.namaSekolah,
+          });
+        school.sheetConfig = nextCfg;
+      } else {
+        db.sheetConfig = nextCfg;
+      }
       saveDb(db);
-      res.json({ sheetConfig: db.sheetConfig });
+      res.json({ sheetConfig: nextCfg });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Konfigurasi Google Sheet tidak valid.' });
     }
@@ -843,7 +1347,34 @@ export async function startServer() {
       res.status(400).json({ error: 'Format periode harus YYYY-MM.' });
       return;
     }
-    if (!db.sheetConfig.webAppUrl) {
+
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.body?.schoolId || ''),
+        ''
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
+
+    if (scope.mode !== 'single') {
+      res.status(400).json({
+        error: 'Pilih salah satu satuan pendidikan terlebih dahulu untuk menarik data dari Google Sheets.',
+      });
+      return;
+    }
+
+    const school = db.schools[scope.schoolId];
+    if (!school) {
+      res.status(404).json({ error: 'Satuan pendidikan tidak ditemukan.' });
+      return;
+    }
+
+    const activeConfig = school.sheetConfig.webAppUrl ? school.sheetConfig : db.sheetConfig;
+    if (!activeConfig.webAppUrl) {
       res.status(400).json({
         error: 'URL Google Apps Script belum diatur. Buka Pengaturan Google Sheet terlebih dahulu.',
       });
@@ -851,21 +1382,40 @@ export async function startServer() {
     }
 
     try {
-      const url = new URL(validateAppsScriptUrl(db.sheetConfig.webAppUrl).toString());
+      const url = new URL(validateAppsScriptUrl(activeConfig.webAppUrl).toString());
       url.searchParams.set('action', 'pull');
       url.searchParams.set('periode', periode);
+      url.searchParams.set('schoolId', school.schoolId);
 
       const data = await safeAppsScriptFetch(url.toString(), { method: 'GET' });
 
       if (data.identitas && typeof data.identitas === 'object') {
-        db.identitas = { ...createEmptyIdentitas(), ...data.identitas };
+        school.identitas = {
+          ...createEmptyIdentitas({ schoolId: school.schoolId, jenjang: school.jenjang }),
+          ...data.identitas,
+          schoolId: school.schoolId,
+          jenjang: normalizeJenjang(
+            data.identitas.jenjang || school.jenjang,
+            data.identitas.namaSekolah
+          ),
+        };
+        school.jenjang = school.identitas.jenjang || school.jenjang;
       }
       if (data.report && typeof data.report === 'object') {
-        const base = createEmptyReport(periode);
-        db.reportsByPeriode[periode] = {
+        const base = createEmptyReport(periode, {
+          schoolId: school.schoolId,
+          jenjang: school.jenjang,
+        });
+        school.reportsByPeriode[periode] = {
           periode,
-          siswaTingkat: Array.isArray(data.report.siswaTingkat) ? data.report.siswaTingkat : base.siswaTingkat,
-          siswaAgama: Array.isArray(data.report.siswaAgama) ? data.report.siswaAgama : base.siswaAgama,
+          schoolId: school.schoolId,
+          jenjang: school.jenjang,
+          siswaTingkat: Array.isArray(data.report.siswaTingkat)
+            ? data.report.siswaTingkat
+            : base.siswaTingkat,
+          siswaAgama: Array.isArray(data.report.siswaAgama)
+            ? data.report.siswaAgama
+            : base.siswaAgama,
           siswaOap: Array.isArray(data.report.siswaOap) ? data.report.siswaOap : base.siswaOap,
           siswaDoMengulang: Array.isArray(data.report.siswaDoMengulang)
             ? data.report.siswaDoMengulang
@@ -884,11 +1434,11 @@ export async function startServer() {
         };
       }
       if (data.spreadsheetTitle && typeof data.spreadsheetTitle === 'string') {
-        db.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
+        school.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
       }
       if (data.spreadsheetUrl && typeof data.spreadsheetUrl === 'string') {
         try {
-          db.sheetConfig.spreadsheetUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
+          school.sheetConfig.spreadsheetUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
         } catch {
           // ignore non-standard url
         }
@@ -901,17 +1451,25 @@ export async function startServer() {
         operatorEmail: `${req.currentUser!.nama} (@${req.currentUser!.username})`,
         operatorPeran: req.currentUser!.peran,
         ringkasan: `Tarik data periode ${formatPeriodeLabel(periode)} dari Google Sheets`,
+        schoolId: school.schoolId,
+        schoolName: school.identitas.namaSekolah || school.schoolId,
       };
-      db.syncLogs.unshift(logEntry);
-      db.syncLogs = db.syncLogs.slice(0, 100);
+      school.syncLogs.unshift(logEntry);
+      school.syncLogs = school.syncLogs.slice(0, 100);
+      school.updatedAt = new Date().toISOString();
       saveDb(db);
 
       res.json({
-        report: getOrBuildReport(periode),
-        monthlyTrends: computeMonthlyTrends(),
-        availablePeriods: getAvailablePeriods(),
-        syncLogs: db.syncLogs.slice(0, 40),
-        sheetConfig: db.sheetConfig,
+        report: buildSingleSchoolReport(school, periode, getRegisteredSchoolSignatories(school.schoolId)),
+        monthlyTrends: computeSchoolTrends([school]),
+        availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
+        syncLogs: school.syncLogs.slice(0, 40),
+        sheetConfig: school.sheetConfig,
+        scopeMode: 'single',
+        activeSchoolId: school.schoolId,
+        activeJenjang: school.jenjang,
+        schools: [],
+        filteredSchools: [],
       });
     } catch (err: any) {
       res.status(502).json({
@@ -926,14 +1484,45 @@ export async function startServer() {
       res.status(400).json({ error: 'Format periode harus YYYY-MM.' });
       return;
     }
-    if (!db.sheetConfig.webAppUrl) {
+
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.body?.schoolId || ''),
+        ''
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
+
+    if (scope.mode !== 'single') {
+      res.status(400).json({
+        error: 'Pilih salah satu satuan pendidikan terlebih dahulu untuk mengirim data ke Google Sheets.',
+      });
+      return;
+    }
+
+    const school = db.schools[scope.schoolId];
+    if (!school) {
+      res.status(404).json({ error: 'Satuan pendidikan tidak ditemukan.' });
+      return;
+    }
+
+    const activeConfig = school.sheetConfig.webAppUrl ? school.sheetConfig : db.sheetConfig;
+    if (!activeConfig.webAppUrl) {
       res.status(400).json({
         error: 'URL Google Apps Script belum diatur. Buka Pengaturan Google Sheet terlebih dahulu.',
       });
       return;
     }
 
-    const report = getOrBuildReport(periode);
+    const report = buildSingleSchoolReport(
+      school,
+      periode,
+      getRegisteredSchoolSignatories(school.schoolId)
+    );
     const logEntry: SyncLogEntry = {
       timestamp: new Date().toISOString(),
       periode,
@@ -941,29 +1530,36 @@ export async function startServer() {
       operatorEmail: `${req.currentUser!.nama} (@${req.currentUser!.username})`,
       operatorPeran: req.currentUser!.peran,
       ringkasan: `Siswa ${report.siswaTingkat.length} kls · Guru ${report.guru.length} · Tendik ${report.tendik.length} · Ruang ${report.saprasRuangan.length} · Sarana ${report.saprasSarana.length}`,
+      schoolId: school.schoolId,
+      schoolName: school.identitas.namaSekolah || school.schoolId,
     };
 
+    const scopedOperators = db.operators
+      .filter((o) => o.schoolId === school.schoolId)
+      .map(sanitizeUser);
+
     try {
-      await safeAppsScriptFetch(db.sheetConfig.webAppUrl, {
+      await safeAppsScriptFetch(activeConfig.webAppUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'push',
           periode,
+          schoolId: school.schoolId,
           report,
-          operators: db.operators.map(sanitizeUser),
+          operators: scopedOperators,
           logEntry,
         }),
       });
 
-      db.syncLogs.unshift(logEntry);
-      db.syncLogs = db.syncLogs.slice(0, 100);
+      school.syncLogs.unshift(logEntry);
+      school.syncLogs = school.syncLogs.slice(0, 100);
       saveDb(db);
 
       res.json({
         ok: true,
         logEntry,
-        syncLogs: db.syncLogs.slice(0, 40),
+        syncLogs: school.syncLogs.slice(0, 40),
       });
     } catch (err: any) {
       res.status(502).json({

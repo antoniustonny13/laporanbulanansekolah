@@ -5,6 +5,8 @@ import {
   calcSiswaTingkatTotals,
   formatPeriodeLabel,
 } from '../types/report';
+import { formatNullableCell, toNum } from '../utils/numericInput';
+import { resolveReportSignatories } from '../utils/reportDefaults';
 
 export type ExportSectionKey =
   | 'lengkap'
@@ -80,15 +82,15 @@ function addSignatureBlock(doc: jsPDF, report: MonthlyReportData, startY: number
     y = 20;
   }
 
-  const sp = report.suratPengantar;
+  const sig = resolveReportSignatories(report);
   const leftX = 24;
   const rightX = pageWidth - 82;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
 
-  if (sp.tempatTanggal) {
-    doc.text(sp.tempatTanggal, rightX, y);
+  if (sig.tempatTanggal) {
+    doc.text(sig.tempatTanggal, rightX, y);
   }
   y += 5;
 
@@ -97,13 +99,13 @@ function addSignatureBlock(doc: jsPDF, report: MonthlyReportData, startY: number
 
   y += 22;
   doc.setFont('helvetica', 'bold');
-  doc.text(sp.namaOperator || '(........................................)', leftX, y);
-  doc.text(sp.namaKepalaSekolah || '(........................................)', rightX, y);
+  doc.text(sig.namaOperator || '(........................................)', leftX, y);
+  doc.text(sig.namaKepalaSekolah || '(........................................)', rightX, y);
 
   y += 4.5;
   doc.setFont('helvetica', 'normal');
-  doc.text(`NIP. ${sp.nipOperator || '-'}`, leftX, y);
-  doc.text(`NIP. ${sp.nipKepalaSekolah || '-'}`, rightX, y);
+  doc.text(`NIP. ${sig.nipOperator || '-'}`, leftX, y);
+  doc.text(`NIP. ${sig.nipKepalaSekolah || '-'}`, rightX, y);
 }
 
 function getLastTableY(doc: jsPDF, fallback: number): number {
@@ -116,7 +118,7 @@ function renderSectionA(doc: jsPDF, report: MonthlyReportData) {
   const siswaSummary = report.siswaTingkat.reduce(
     (acc, r) => {
       const t = calcSiswaTingkatTotals(r);
-      acc.rombel += r.jumlahRombel;
+      acc.rombel += toNum(r.jumlahRombel);
       acc.awal += t.awalTotal;
       acc.masuk += t.masukTotal;
       acc.keluar += t.keluarTotal;
@@ -129,15 +131,15 @@ function renderSectionA(doc: jsPDF, report: MonthlyReportData) {
   );
 
   const guruSertif = report.guru.filter((g) => g.sertifikasi === 'Sudah').length;
-  const oapTotal = report.siswaOap.reduce((s, r) => s + r.lakiLaki + r.perempuan, 0);
-  const doTotal = report.siswaDoMengulang.reduce((s, r) => s + r.doL + r.doP, 0);
+  const oapTotal = report.siswaOap.reduce((s, r) => s + toNum(r.lakiLaki) + toNum(r.perempuan), 0);
+  const doTotal = report.siswaDoMengulang.reduce((s, r) => s + toNum(r.doL) + toNum(r.doP), 0);
   const mengulangTotal = report.siswaDoMengulang.reduce(
-    (s, r) => s + r.mengulangL + r.mengulangP,
+    (s, r) => s + toNum(r.mengulangL) + toNum(r.mengulangP),
     0
   );
   const ruangBaik = report.saprasRuangan.filter((r) => r.kondisi === 'Baik').length;
   const ruangRusak = report.saprasRuangan.length - ruangBaik;
-  const totalSaranaUnit = report.saprasSarana.reduce((s, r) => s + r.jumlah, 0);
+  const totalSaranaUnit = report.saprasSarana.reduce((s, r) => s + toNum(r.jumlah), 0);
 
   autoTable(doc, {
     startY: y,
@@ -167,9 +169,16 @@ function renderSectionB(doc: jsPDF, report: MonthlyReportData) {
   let y = addInstitutionalHeader(doc, report, 'BAGIAN B — IDENTITAS SATUAN PENDIDIKAN');
   const id = report.identitas;
 
+  const sig = resolveReportSignatories(report);
+
   const rows: [string, string][] = [
     ['NPSN', id.npsn || '-'],
     ['Nama Sekolah', id.namaSekolah || '-'],
+    ['Jenjang Pendidikan', id.jenjang || '-'],
+    ['Nama Kepala Sekolah', sig.namaKepalaSekolah || '-'],
+    ['NIP Kepala Sekolah', sig.nipKepalaSekolah || '-'],
+    ['Nama Operator Sekolah', sig.namaOperator || '-'],
+    ['NIP / NUPTK Operator', sig.nipOperator || '-'],
     ['Alamat — Jalan', id.alamatJalan || '-'],
     ['Alamat — Desa / Kelurahan', id.desaKelurahan || '-'],
     ['Alamat — Kecamatan', id.kecamatan || '-'],
@@ -229,16 +238,16 @@ function renderSectionC(doc: jsPDF, report: MonthlyReportData) {
 
   const c1Body = report.siswaTingkat.map((r) => {
     const t = calcSiswaTingkatTotals(r);
-    c1Totals.rombel += r.jumlahRombel;
-    c1Totals.awalL += r.awalL; c1Totals.awalP += r.awalP; c1Totals.awalJ += t.awalTotal;
-    c1Totals.masukL += r.masukL; c1Totals.masukP += r.masukP; c1Totals.masukJ += t.masukTotal;
-    c1Totals.keluarL += r.keluarL; c1Totals.keluarP += r.keluarP; c1Totals.keluarJ += t.keluarTotal;
+    c1Totals.rombel += toNum(r.jumlahRombel);
+    c1Totals.awalL += toNum(r.awalL); c1Totals.awalP += toNum(r.awalP); c1Totals.awalJ += t.awalTotal;
+    c1Totals.masukL += toNum(r.masukL); c1Totals.masukP += toNum(r.masukP); c1Totals.masukJ += t.masukTotal;
+    c1Totals.keluarL += toNum(r.keluarL); c1Totals.keluarP += toNum(r.keluarP); c1Totals.keluarJ += t.keluarTotal;
     c1Totals.akhirL += t.akhirL; c1Totals.akhirP += t.akhirP; c1Totals.akhirJ += t.akhirTotal;
     return [
-      r.kelas, r.jumlahRombel,
-      r.awalL, r.awalP, t.awalTotal,
-      r.masukL, r.masukP, t.masukTotal,
-      r.keluarL, r.keluarP, t.keluarTotal,
+      r.kelas, formatNullableCell(r.jumlahRombel),
+      formatNullableCell(r.awalL), formatNullableCell(r.awalP), t.awalTotal,
+      formatNullableCell(r.masukL), formatNullableCell(r.masukP), t.masukTotal,
+      formatNullableCell(r.keluarL), formatNullableCell(r.keluarP), t.keluarTotal,
       t.akhirL, t.akhirP, t.akhirTotal,
     ];
   });
@@ -283,15 +292,22 @@ function renderSectionC(doc: jsPDF, report: MonthlyReportData) {
 
   const c2Totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   const c2Body = report.siswaAgama.map((r) => {
-    const vals = [
-      r.islamL, r.islamP, r.islamL + r.islamP,
-      r.protestanL, r.protestanP, r.protestanL + r.protestanP,
-      r.katolikL, r.katolikP, r.katolikL + r.katolikP,
-      r.hinduL, r.hinduP, r.hinduL + r.hinduP,
-      r.budhaL, r.budhaP, r.budhaL + r.budhaP,
+    const nums = [
+      toNum(r.islamL), toNum(r.islamP), toNum(r.islamL) + toNum(r.islamP),
+      toNum(r.protestanL), toNum(r.protestanP), toNum(r.protestanL) + toNum(r.protestanP),
+      toNum(r.katolikL), toNum(r.katolikP), toNum(r.katolikL) + toNum(r.katolikP),
+      toNum(r.hinduL), toNum(r.hinduP), toNum(r.hinduL) + toNum(r.hinduP),
+      toNum(r.budhaL), toNum(r.budhaP), toNum(r.budhaL) + toNum(r.budhaP),
     ];
-    vals.forEach((v, i) => (c2Totals[i] += v));
-    return [r.kelas, ...vals];
+    nums.forEach((v, i) => (c2Totals[i] += v));
+    return [
+      r.kelas,
+      formatNullableCell(r.islamL), formatNullableCell(r.islamP), nums[2],
+      formatNullableCell(r.protestanL), formatNullableCell(r.protestanP), nums[5],
+      formatNullableCell(r.katolikL), formatNullableCell(r.katolikP), nums[8],
+      formatNullableCell(r.hinduL), formatNullableCell(r.hinduP), nums[11],
+      formatNullableCell(r.budhaL), formatNullableCell(r.budhaP), nums[14],
+    ];
   });
 
   autoTable(doc, {
@@ -328,9 +344,9 @@ function renderSectionC(doc: jsPDF, report: MonthlyReportData) {
 
   let oapL = 0, oapP = 0;
   const c3Body = report.siswaOap.map((r) => {
-    oapL += r.lakiLaki;
-    oapP += r.perempuan;
-    return [r.kelas, r.lakiLaki, r.perempuan, r.lakiLaki + r.perempuan];
+    oapL += toNum(r.lakiLaki);
+    oapP += toNum(r.perempuan);
+    return [r.kelas, formatNullableCell(r.lakiLaki), formatNullableCell(r.perempuan), toNum(r.lakiLaki) + toNum(r.perempuan)];
   });
 
   autoTable(doc, {
@@ -357,8 +373,12 @@ function renderSectionC(doc: jsPDF, report: MonthlyReportData) {
 
   let doL = 0, doP = 0, mL = 0, mP = 0;
   const c4Body = report.siswaDoMengulang.map((r) => {
-    doL += r.doL; doP += r.doP; mL += r.mengulangL; mP += r.mengulangP;
-    return [r.kelas, r.doL, r.doP, r.doL + r.doP, r.mengulangL, r.mengulangP, r.mengulangL + r.mengulangP];
+    doL += toNum(r.doL); doP += toNum(r.doP); mL += toNum(r.mengulangL); mP += toNum(r.mengulangP);
+    return [
+      r.kelas,
+      formatNullableCell(r.doL), formatNullableCell(r.doP), toNum(r.doL) + toNum(r.doP),
+      formatNullableCell(r.mengulangL), formatNullableCell(r.mengulangP), toNum(r.mengulangL) + toNum(r.mengulangP),
+    ];
   });
 
   autoTable(doc, {
@@ -463,11 +483,11 @@ function renderSectionSapras(doc: jsPDF, report: MonthlyReportData) {
   const ruangBody = report.saprasRuangan.map((r, idx) => [
     idx + 1,
     r.namaRuangan,
-    `${r.panjang} m`,
-    `${r.lebar} m`,
-    `${r.luas} m²`,
+    r.panjang === null ? '-' : `${r.panjang} m`,
+    r.lebar === null ? '-' : `${r.lebar} m`,
+    r.luas === null ? '-' : `${r.luas} m²`,
     r.kondisi,
-    `${r.persentaseKerusakan}%`,
+    r.persentaseKerusakan === null ? '-' : `${r.persentaseKerusakan}%`,
   ]);
 
   autoTable(doc, {
@@ -493,7 +513,7 @@ function renderSectionSapras(doc: jsPDF, report: MonthlyReportData) {
     idx + 1,
     s.jenisSarana,
     s.namaRuangan,
-    s.jumlah,
+    formatNullableCell(s.jumlah),
     s.kondisi,
   ]);
 
@@ -604,14 +624,15 @@ function renderSuratPengantar(doc: jsPDF, report: MonthlyReportData) {
   doc.text(penutupLines, 18, y);
   y += penutupLines.length * 5.5 + 10;
 
+  const sig = resolveReportSignatories(report);
   const rightX = pageWidth - 78;
   doc.text('Kepala Sekolah,', rightX, y);
   y += 24;
   doc.setFont('helvetica', 'bold');
-  doc.text(sp.namaKepalaSekolah || '(........................................)', rightX, y);
+  doc.text(sig.namaKepalaSekolah || '(........................................)', rightX, y);
   y += 5;
   doc.setFont('helvetica', 'normal');
-  doc.text(`NIP. ${sp.nipKepalaSekolah || '-'}`, rightX, y);
+  doc.text(`NIP. ${sig.nipKepalaSekolah || '-'}`, rightX, y);
 }
 
 export function exportReportPdf(report: MonthlyReportData, section: ExportSectionKey) {
@@ -709,8 +730,8 @@ export function exportSectionCsv(report: MonthlyReportData, section: 'C' | 'D' |
     rows = report.siswaTingkat.map((r) => {
       const t = calcSiswaTingkatTotals(r);
       return [
-        r.kelas, r.jumlahRombel, r.awalL, r.awalP, t.awalTotal,
-        r.masukL, r.masukP, t.masukTotal, r.keluarL, r.keluarP, t.keluarTotal,
+        r.kelas, formatNullableCell(r.jumlahRombel, ''), formatNullableCell(r.awalL, ''), formatNullableCell(r.awalP, ''), t.awalTotal,
+        formatNullableCell(r.masukL, ''), formatNullableCell(r.masukP, ''), t.masukTotal, formatNullableCell(r.keluarL, ''), formatNullableCell(r.keluarP, ''), t.keluarTotal,
         t.akhirL, t.akhirP, t.akhirTotal,
       ];
     });
@@ -744,7 +765,7 @@ export function exportSectionCsv(report: MonthlyReportData, section: 'C' | 'D' |
     name = `Data_Sarpras_Ruangan_${report.periode}.csv`;
     headers = ['Nama_Ruangan', 'Panjang_m', 'Lebar_m', 'Luas_m2', 'Kondisi', 'Persentase_Kerusakan'];
     rows = report.saprasRuangan.map((r) => [
-      r.namaRuangan, r.panjang, r.lebar, r.luas, r.kondisi, r.persentaseKerusakan,
+      r.namaRuangan, formatNullableCell(r.panjang, ''), formatNullableCell(r.lebar, ''), formatNullableCell(r.luas, ''), r.kondisi, formatNullableCell(r.persentaseKerusakan, ''),
     ]);
   }
 

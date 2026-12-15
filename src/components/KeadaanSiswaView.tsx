@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Plus, Trash2, FileDown, Lock, Layers } from 'lucide-react';
 import {
+  type JenjangSekolah,
   type SiswaAgamaRow,
   type SiswaDoMengulangRow,
   type SiswaOapRow,
   type SiswaTingkatRow,
   calcSiswaTingkatTotals,
 } from '../types/report';
+import { formatNumericInputValue, parseBlankInt, toNum } from '../utils/numericInput';
+import { createInitialSiswaRows } from '../utils/reportDefaults';
 import { TablePagination, useTablePagination } from './TablePagination';
 
 interface KeadaanSiswaViewProps {
@@ -14,7 +17,10 @@ interface KeadaanSiswaViewProps {
   siswaAgama: SiswaAgamaRow[];
   siswaOap: SiswaOapRow[];
   siswaDoMengulang: SiswaDoMengulangRow[];
+  jenjang?: JenjangSekolah;
   canEdit: boolean;
+  isAggregateView?: boolean;
+  onOpenDataEntry?: () => void;
   onChangeTingkat: (rows: SiswaTingkatRow[]) => void;
   onChangeAgama: (rows: SiswaAgamaRow[]) => void;
   onChangeOap: (rows: SiswaOapRow[]) => void;
@@ -26,17 +32,15 @@ type SiswaTab = 'tingkat' | 'agama' | 'oap' | 'do';
 
 const makeId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-const parseNonNeg = (val: string) => {
-  const n = parseInt(val, 10);
-  return Number.isNaN(n) || n < 0 ? 0 : n;
-};
-
 export function KeadaanSiswaView({
   siswaTingkat,
   siswaAgama,
   siswaOap,
   siswaDoMengulang,
+  jenjang,
   canEdit,
+  isAggregateView = false,
+  onOpenDataEntry,
   onChangeTingkat,
   onChangeAgama,
   onChangeOap,
@@ -51,99 +55,215 @@ export function KeadaanSiswaView({
   const doPagination = useTablePagination(siswaDoMengulang);
 
   const numInputClass =
-    'w-14 px-1.5 py-1 text-right text-xs font-mono tabular-nums bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-600';
+    'w-14 px-1.5 py-1 text-right text-xs font-mono tabular-nums bg-white border border-slate-200 rounded placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-600';
 
   const textInputClass =
     'w-28 px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-600';
 
-  const applyClassTemplate = (kelasList: string[]) => {
+  const applyJenjangTemplate = (targetJenjang: JenjangSekolah) => {
     if (!canEdit) return;
-    onChangeTingkat(
-      kelasList.map((kelas) => ({
+    const init = createInitialSiswaRows(targetJenjang);
+    onChangeTingkat(init.siswaTingkat);
+    onChangeAgama(init.siswaAgama);
+    onChangeOap(init.siswaOap);
+    onChangeDoMengulang(init.siswaDoMengulang);
+  };
+
+  const addTingkatRow = () => {
+    if (!canEdit) return;
+    const next: SiswaTingkatRow[] = [
+      ...siswaTingkat,
+      {
         id: makeId('st'),
-        kelas,
-        jumlahRombel: 1,
-        awalL: 0,
-        awalP: 0,
-        masukL: 0,
-        masukP: 0,
-        keluarL: 0,
-        keluarP: 0,
-      }))
-    );
-    onChangeAgama(
-      kelasList.map((kelas) => ({
+        kelas: `Kelas ${siswaTingkat.length + 1}`,
+        jumlahRombel: null,
+        awalL: null,
+        awalP: null,
+        masukL: null,
+        masukP: null,
+        keluarL: null,
+        keluarP: null,
+      },
+    ];
+    onChangeTingkat(next);
+    tingkatPagination.goToLastPageForCount(next.length);
+  };
+
+  const addAgamaRow = () => {
+    if (!canEdit) return;
+    const next: SiswaAgamaRow[] = [
+      ...siswaAgama,
+      {
         id: makeId('sa'),
-        kelas,
-        islamL: 0, islamP: 0,
-        protestanL: 0, protestanP: 0,
-        katolikL: 0, katolikP: 0,
-        hinduL: 0, hinduP: 0,
-        budhaL: 0, budhaP: 0,
-      }))
-    );
-    onChangeOap(
-      kelasList.map((kelas) => ({
+        kelas: `Kelas ${siswaAgama.length + 1}`,
+        islamL: null,
+        islamP: null,
+        protestanL: null,
+        protestanP: null,
+        katolikL: null,
+        katolikP: null,
+        hinduL: null,
+        hinduP: null,
+        budhaL: null,
+        budhaP: null,
+      },
+    ];
+    onChangeAgama(next);
+    agamaPagination.goToLastPageForCount(next.length);
+  };
+
+  const addOapRow = () => {
+    if (!canEdit) return;
+    const next: SiswaOapRow[] = [
+      ...siswaOap,
+      {
         id: makeId('oap'),
-        kelas,
-        lakiLaki: 0,
-        perempuan: 0,
-      }))
-    );
-    onChangeDoMengulang(
-      kelasList.map((kelas) => ({
+        kelas: `Kelas ${siswaOap.length + 1}`,
+        lakiLaki: null,
+        perempuan: null,
+      },
+    ];
+    onChangeOap(next);
+    oapPagination.goToLastPageForCount(next.length);
+  };
+
+  const addDoRow = () => {
+    if (!canEdit) return;
+    const next: SiswaDoMengulangRow[] = [
+      ...siswaDoMengulang,
+      {
         id: makeId('do'),
-        kelas,
-        doL: 0, doP: 0,
-        mengulangL: 0, mengulangP: 0,
-      }))
-    );
+        kelas: `Kelas ${siswaDoMengulang.length + 1}`,
+        doL: null,
+        doP: null,
+        mengulangL: null,
+        mengulangP: null,
+      },
+    ];
+    onChangeDoMengulang(next);
+    doPagination.goToLastPageForCount(next.length);
+  };
+
+  const handleAddRowForActiveTab = () => {
+    if (activeTab === 'tingkat') addTingkatRow();
+    else if (activeTab === 'agama') addAgamaRow();
+    else if (activeTab === 'oap') addOapRow();
+    else addDoRow();
+  };
+
+  const syncSubTabFromTingkat = (target: 'agama' | 'oap' | 'do') => {
+    if (!canEdit || siswaTingkat.length === 0) return;
+    const kelasList = siswaTingkat.map((r) => r.kelas || 'Kelas');
+    if (target === 'agama') {
+      onChangeAgama(
+        kelasList.map((kelas) => ({
+          id: makeId('sa'),
+          kelas,
+          islamL: null,
+          islamP: null,
+          protestanL: null,
+          protestanP: null,
+          katolikL: null,
+          katolikP: null,
+          hinduL: null,
+          hinduP: null,
+          budhaL: null,
+          budhaP: null,
+        }))
+      );
+    } else if (target === 'oap') {
+      onChangeOap(
+        kelasList.map((kelas) => ({
+          id: makeId('oap'),
+          kelas,
+          lakiLaki: null,
+          perempuan: null,
+        }))
+      );
+    } else {
+      onChangeDoMengulang(
+        kelasList.map((kelas) => ({
+          id: makeId('do'),
+          kelas,
+          doL: null,
+          doP: null,
+          mengulangL: null,
+          mengulangP: null,
+        }))
+      );
+    }
   };
 
   // Totals for C1
   const c1Totals = siswaTingkat.reduce(
     (acc, r) => {
       const t = calcSiswaTingkatTotals(r);
-      acc.rombel += r.jumlahRombel;
-      acc.awalL += r.awalL; acc.awalP += r.awalP; acc.awalTotal += t.awalTotal;
-      acc.masukL += r.masukL; acc.masukP += r.masukP; acc.masukTotal += t.masukTotal;
-      acc.keluarL += r.keluarL; acc.keluarP += r.keluarP; acc.keluarTotal += t.keluarTotal;
-      acc.akhirL += t.akhirL; acc.akhirP += t.akhirP; acc.akhirTotal += t.akhirTotal;
+      acc.rombel += toNum(r.jumlahRombel);
+      acc.awalL += toNum(r.awalL);
+      acc.awalP += toNum(r.awalP);
+      acc.awalTotal += t.awalTotal;
+      acc.masukL += toNum(r.masukL);
+      acc.masukP += toNum(r.masukP);
+      acc.masukTotal += t.masukTotal;
+      acc.keluarL += toNum(r.keluarL);
+      acc.keluarP += toNum(r.keluarP);
+      acc.keluarTotal += t.keluarTotal;
+      acc.akhirL += t.akhirL;
+      acc.akhirP += t.akhirP;
+      acc.akhirTotal += t.akhirTotal;
       return acc;
     },
     {
       rombel: 0,
-      awalL: 0, awalP: 0, awalTotal: 0,
-      masukL: 0, masukP: 0, masukTotal: 0,
-      keluarL: 0, keluarP: 0, keluarTotal: 0,
-      akhirL: 0, akhirP: 0, akhirTotal: 0,
+      awalL: 0,
+      awalP: 0,
+      awalTotal: 0,
+      masukL: 0,
+      masukP: 0,
+      masukTotal: 0,
+      keluarL: 0,
+      keluarP: 0,
+      keluarTotal: 0,
+      akhirL: 0,
+      akhirP: 0,
+      akhirTotal: 0,
     }
   );
 
   // Totals for C2
   const c2Totals = siswaAgama.reduce(
     (acc, r) => {
-      acc.islamL += r.islamL; acc.islamP += r.islamP;
-      acc.protestanL += r.protestanL; acc.protestanP += r.protestanP;
-      acc.katolikL += r.katolikL; acc.katolikP += r.katolikP;
-      acc.hinduL += r.hinduL; acc.hinduP += r.hinduP;
-      acc.budhaL += r.budhaL; acc.budhaP += r.budhaP;
+      acc.islamL += toNum(r.islamL);
+      acc.islamP += toNum(r.islamP);
+      acc.protestanL += toNum(r.protestanL);
+      acc.protestanP += toNum(r.protestanP);
+      acc.katolikL += toNum(r.katolikL);
+      acc.katolikP += toNum(r.katolikP);
+      acc.hinduL += toNum(r.hinduL);
+      acc.hinduP += toNum(r.hinduP);
+      acc.budhaL += toNum(r.budhaL);
+      acc.budhaP += toNum(r.budhaP);
       return acc;
     },
     {
-      islamL: 0, islamP: 0,
-      protestanL: 0, protestanP: 0,
-      katolikL: 0, katolikP: 0,
-      hinduL: 0, hinduP: 0,
-      budhaL: 0, budhaP: 0,
+      islamL: 0,
+      islamP: 0,
+      protestanL: 0,
+      protestanP: 0,
+      katolikL: 0,
+      katolikP: 0,
+      hinduL: 0,
+      hinduP: 0,
+      budhaL: 0,
+      budhaP: 0,
     }
   );
 
   // Totals for C3
   const c3Totals = siswaOap.reduce(
     (acc, r) => {
-      acc.l += r.lakiLaki;
-      acc.p += r.perempuan;
+      acc.l += toNum(r.lakiLaki);
+      acc.p += toNum(r.perempuan);
       return acc;
     },
     { l: 0, p: 0 }
@@ -152,8 +272,10 @@ export function KeadaanSiswaView({
   // Totals for C4
   const c4Totals = siswaDoMengulang.reduce(
     (acc, r) => {
-      acc.doL += r.doL; acc.doP += r.doP;
-      acc.mL += r.mengulangL; acc.mP += r.mengulangP;
+      acc.doL += toNum(r.doL);
+      acc.doP += toNum(r.doP);
+      acc.mL += toNum(r.mengulangL);
+      acc.mP += toNum(r.mengulangP);
       return acc;
     },
     { doL: 0, doP: 0, mL: 0, mP: 0 }
@@ -177,13 +299,50 @@ export function KeadaanSiswaView({
             <FileDown className="w-3.5 h-3.5" />
             Ekspor PDF Bagian C
           </button>
+          {canEdit ? (
+            <button
+              type="button"
+              data-testid="btn-tambah-siswa-header"
+              onClick={handleAddRowForActiveTab}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah Data Siswa
+            </button>
+          ) : isAggregateView && onOpenDataEntry ? (
+            <button
+              type="button"
+              data-testid="btn-open-entry-siswa"
+              onClick={onOpenDataEntry}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah / Buka Pengisian Siswa
+            </button>
+          ) : null}
         </div>
       </div>
 
       {!canEdit && (
-        <div className="flex items-center gap-2.5 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
-          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-          <span>Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Keadaan Siswa.</span>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
+          <div className="flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+            <span>
+              {isAggregateView
+                ? 'Mode rekap gabungan lintas sekolah. Klik Buka Pengisian Data untuk memilih atau menambahkan sekolah lalu langsung input data siswa.'
+                : 'Mode baca saja. Peran Anda tidak memiliki hak ubah pada data Keadaan Siswa.'}
+            </span>
+          </div>
+          {isAggregateView && onOpenDataEntry && (
+            <button
+              type="button"
+              onClick={onOpenDataEntry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Buka Pengisian Data
+            </button>
+          )}
         </div>
       )}
 
@@ -217,31 +376,45 @@ export function KeadaanSiswaView({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-slate-500 inline-flex items-center gap-1">
               <Layers className="w-3.5 h-3.5" />
-              Inisialisasi baris kelas kosong:
+              Pengisian Awal Kelas:
             </span>
-            <button
-              type="button"
-              onClick={() => applyClassTemplate(['Kelas I', 'Kelas II', 'Kelas III', 'Kelas IV', 'Kelas V', 'Kelas VI'])}
-              className="px-2.5 py-1.5 font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap cursor-pointer"
-            >
-              SD (I–VI)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyClassTemplate(['Kelas VII', 'Kelas VIII', 'Kelas IX'])}
-              className="px-2.5 py-1.5 font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap cursor-pointer"
-            >
-              SMP (VII–IX)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyClassTemplate(['Kelas X', 'Kelas XI', 'Kelas XII'])}
-              className="px-2.5 py-1.5 font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap cursor-pointer"
-            >
-              SMA/SMK (X–XII)
-            </button>
+            {(
+              [
+                { id: 'SD', label: 'SD (I–VI)' },
+                { id: 'SMP', label: 'SMP (VII–IX)' },
+                { id: 'SMA', label: 'SMA (X–XII)' },
+                { id: 'SMK', label: 'SMK (X–XII)' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => applyJenjangTemplate(opt.id)}
+                className={`px-2.5 py-1.5 font-medium rounded-md whitespace-nowrap cursor-pointer transition-colors ${
+                  jenjang === opt.id
+                    ? 'text-white bg-blue-700 hover:bg-blue-800'
+                    : 'text-blue-700 bg-blue-50 hover:bg-blue-100'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         )}
+        {canEdit &&
+          siswaTingkat.length > 0 &&
+          ((activeTab === 'agama' && siswaAgama.length === 0) ||
+            (activeTab === 'oap' && siswaOap.length === 0) ||
+            (activeTab === 'do' && siswaDoMengulang.length === 0)) && (
+            <button
+              type="button"
+              onClick={() => syncSubTabFromTingkat(activeTab as 'agama' | 'oap' | 'do')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Samakan Daftar Kelas dari C.1
+            </button>
+          )}
       </div>
 
       {/* C1: Menurut Tingkat / Kelas */}
@@ -253,27 +426,13 @@ export function KeadaanSiswaView({
                 Keadaan Siswa Menurut Tingkat / Kelas
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Kolom Jumlah dan Akhir Bulan (Awal + Masuk − Keluar) dihitung otomatis secara langsung.
+                Kolom nilai dimulai kosong (blank). Jumlah dan Akhir Bulan dihitung otomatis saat angka diisi.
               </p>
             </div>
             {canEdit && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = [
-                    ...siswaTingkat,
-                    {
-                      id: makeId('st'),
-                      kelas: `Kelas ${siswaTingkat.length + 1}`,
-                      jumlahRombel: 1,
-                      awalL: 0, awalP: 0,
-                      masukL: 0, masukP: 0,
-                      keluarL: 0, keluarP: 0,
-                    },
-                  ];
-                  onChangeTingkat(next);
-                  tingkatPagination.goToLastPageForCount(next.length);
-                }}
+                onClick={addTingkatRow}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -283,19 +442,49 @@ export function KeadaanSiswaView({
           </div>
 
           {siswaTingkat.length === 0 ? (
-            <div className="p-10 text-center space-y-2">
+            <div className="p-10 text-center space-y-3">
               <p className="text-sm font-medium text-slate-700">
                 Belum ada baris kelas pada periode ini
               </p>
               <p className="text-xs text-slate-500">
-                Gunakan tombol Tambah Kelas atau pilih jenjang SD / SMP / SMA di atas untuk memulai.
+                {canEdit
+                  ? 'Gunakan tombol Tambah Kelas atau pilih jenjang SD / SMP / SMA / SMK di atas untuk memulai.'
+                  : 'Belum ada data siswa yang diinput pada filter jenjang/sekolah ini.'}
               </p>
+              {canEdit ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={addTingkatRow}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Baris Kelas
+                  </button>
+                </div>
+              ) : isAggregateView && onOpenDataEntry ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={onOpenDataEntry}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah / Buka Pengisian Siswa
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
                   <tr>
+                    {isAggregateView && (
+                      <th rowSpan={2} className="py-2.5 px-3 text-left font-semibold border-r border-slate-200 min-w-[160px]">
+                        Sekolah / Jenjang
+                      </th>
+                    )}
                     <th rowSpan={2} className="py-2.5 px-3 text-left font-semibold border-r border-slate-200">Kelas</th>
                     <th rowSpan={2} className="py-2.5 px-2 text-center font-semibold border-r border-slate-200">Rombel</th>
                     <th colSpan={3} className="py-1.5 px-2 text-center font-semibold border-b border-r border-slate-200">Awal Bulan</th>
@@ -328,6 +517,14 @@ export function KeadaanSiswaView({
                       );
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/60">
+                        {isAggregateView && (
+                          <td className="py-2 px-3 border-r border-slate-100">
+                            <div className="font-semibold text-slate-800">{row._schoolName || '-'}</div>
+                            {row._jenjang && (
+                              <div className="text-[11px] font-mono text-blue-700">{row._jenjang}</div>
+                            )}
+                          </td>
+                        )}
                         <td className="py-2 px-3 border-r border-slate-100">
                           <input
                             type="text"
@@ -341,31 +538,33 @@ export function KeadaanSiswaView({
                           <input
                             type="number"
                             min={0}
+                            placeholder="-"
+                            aria-label={`Rombel ${row.kelas}`}
                             disabled={!canEdit}
-                            value={row.jumlahRombel}
-                            onChange={(e) => update({ jumlahRombel: parseNonNeg(e.target.value) })}
+                            value={formatNumericInputValue(row.jumlahRombel)}
+                            onChange={(e) => update({ jumlahRombel: parseBlankInt(e.target.value) })}
                             className={numInputClass}
                           />
                         </td>
                         <td className="py-2 px-1.5 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.awalL} onChange={(e) => update({ awalL: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" aria-label={`Awal L ${row.kelas}`} disabled={!canEdit} value={formatNumericInputValue(row.awalL)} onChange={(e) => update({ awalL: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-1.5 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.awalP} onChange={(e) => update({ awalP: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" aria-label={`Awal P ${row.kelas}`} disabled={!canEdit} value={formatNumericInputValue(row.awalP)} onChange={(e) => update({ awalP: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-800 border-r border-slate-100">{t.awalTotal}</td>
                         <td className="py-2 px-1.5 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.masukL} onChange={(e) => update({ masukL: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" aria-label={`Masuk L ${row.kelas}`} disabled={!canEdit} value={formatNumericInputValue(row.masukL)} onChange={(e) => update({ masukL: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-1.5 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.masukP} onChange={(e) => update({ masukP: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" aria-label={`Masuk P ${row.kelas}`} disabled={!canEdit} value={formatNumericInputValue(row.masukP)} onChange={(e) => update({ masukP: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-emerald-700 border-r border-slate-100">{t.masukTotal}</td>
                         <td className="py-2 px-1.5 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.keluarL} onChange={(e) => update({ keluarL: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" aria-label={`Keluar L ${row.kelas}`} disabled={!canEdit} value={formatNumericInputValue(row.keluarL)} onChange={(e) => update({ keluarL: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-1.5 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.keluarP} onChange={(e) => update({ keluarP: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" aria-label={`Keluar P ${row.kelas}`} disabled={!canEdit} value={formatNumericInputValue(row.keluarP)} onChange={(e) => update({ keluarP: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-red-700 border-r border-slate-100">{t.keluarTotal}</td>
                         <td className="py-2 px-2 text-right font-mono tabular-nums bg-blue-50/30 text-slate-800">{t.akhirL}</td>
@@ -389,7 +588,7 @@ export function KeadaanSiswaView({
                 </tbody>
                 <tfoot className="bg-slate-100 border-t border-slate-300 font-bold text-slate-900 font-mono tabular-nums">
                   <tr>
-                    <td className="py-2.5 px-3 font-sans border-r border-slate-200">JUMLAH TOTAL</td>
+                    <td colSpan={isAggregateView ? 2 : 1} className="py-2.5 px-3 font-sans border-r border-slate-200">JUMLAH TOTAL</td>
                     <td className="py-2.5 px-2 text-right border-r border-slate-200">{c1Totals.rombel}</td>
                     <td className="py-2.5 px-2 text-right">{c1Totals.awalL}</td>
                     <td className="py-2.5 px-2 text-right">{c1Totals.awalP}</td>
@@ -442,22 +641,7 @@ export function KeadaanSiswaView({
             {canEdit && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = [
-                    ...siswaAgama,
-                    {
-                      id: makeId('sa'),
-                      kelas: `Kelas ${siswaAgama.length + 1}`,
-                      islamL: 0, islamP: 0,
-                      protestanL: 0, protestanP: 0,
-                      katolikL: 0, katolikP: 0,
-                      hinduL: 0, hinduP: 0,
-                      budhaL: 0, budhaP: 0,
-                    },
-                  ];
-                  onChangeAgama(next);
-                  agamaPagination.goToLastPageForCount(next.length);
-                }}
+                onClick={addAgamaRow}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -467,14 +651,38 @@ export function KeadaanSiswaView({
           </div>
 
           {siswaAgama.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              Belum ada baris kelas pada tabel agama. Klik &ldquo;Tambah Kelas&rdquo; untuk memulai.
+            <div className="p-10 text-center space-y-3">
+              <p className="text-xs text-slate-500">Belum ada baris kelas pada tabel agama.</p>
+              {canEdit ? (
+                <button
+                  type="button"
+                  onClick={addAgamaRow}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Baris Agama
+                </button>
+              ) : isAggregateView && onOpenDataEntry ? (
+                <button
+                  type="button"
+                  onClick={onOpenDataEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah / Buka Pengisian Siswa
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
                   <tr>
+                    {isAggregateView && (
+                      <th rowSpan={2} className="py-2.5 px-3 text-left font-semibold border-r border-slate-200 min-w-[160px]">
+                        Sekolah / Jenjang
+                      </th>
+                    )}
                     <th rowSpan={2} className="py-2.5 px-3 text-left font-semibold border-r border-slate-200">Kelas</th>
                     <th colSpan={3} className="py-1.5 px-2 text-center font-semibold border-b border-r border-slate-200">Islam</th>
                     <th colSpan={3} className="py-1.5 px-2 text-center font-semibold border-b border-r border-slate-200">Protestan</th>
@@ -484,9 +692,7 @@ export function KeadaanSiswaView({
                     {canEdit && <th rowSpan={2} className="py-2 px-2 w-10" />}
                   </tr>
                   <tr className="text-[11px] text-slate-500">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                      <th key={`l-${i}`} className="py-1.5 px-1.5 text-center">L</th>
-                    )).flatMap((_, i) => [
+                    {Array.from({ length: 5 }).flatMap((_, i) => [
                       <th key={`al-${i}`} className="py-1.5 px-1.5 text-center">L</th>,
                       <th key={`ap-${i}`} className="py-1.5 px-1.5 text-center">P</th>,
                       <th key={`aj-${i}`} className={`py-1.5 px-1.5 text-center font-semibold text-slate-700 ${i < 4 ? 'border-r border-slate-200' : ''}`}>Jml</th>,
@@ -506,21 +712,29 @@ export function KeadaanSiswaView({
                     ];
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/60">
+                        {isAggregateView && (
+                          <td className="py-2 px-3 border-r border-slate-100">
+                            <div className="font-semibold text-slate-800">{row._schoolName || '-'}</div>
+                            {row._jenjang && (
+                              <div className="text-[11px] font-mono text-blue-700">{row._jenjang}</div>
+                            )}
+                          </td>
+                        )}
                         <td className="py-2 px-3 border-r border-slate-100">
                           <input type="text" disabled={!canEdit} value={row.kelas} onChange={(e) => update({ kelas: e.target.value })} className={textInputClass} />
                         </td>
                         {groups.map(([kL, kP], idx) => {
-                          const vL = row[kL] as number;
-                          const vP = row[kP] as number;
+                          const vL = row[kL] as number | null;
+                          const vP = row[kP] as number | null;
                           return [
                             <td key={kL} className="py-2 px-1 text-center">
-                              <input type="number" min={0} disabled={!canEdit} value={vL} onChange={(e) => update({ [kL]: parseNonNeg(e.target.value) })} className={numInputClass} />
+                              <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(vL)} onChange={(e) => update({ [kL]: parseBlankInt(e.target.value) })} className={numInputClass} />
                             </td>,
                             <td key={kP} className="py-2 px-1 text-center">
-                              <input type="number" min={0} disabled={!canEdit} value={vP} onChange={(e) => update({ [kP]: parseNonNeg(e.target.value) })} className={numInputClass} />
+                              <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(vP)} onChange={(e) => update({ [kP]: parseBlankInt(e.target.value) })} className={numInputClass} />
                             </td>,
                             <td key={`${kL}-sum`} className={`py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-800 ${idx < 4 ? 'border-r border-slate-100' : ''}`}>
-                              {vL + vP}
+                              {toNum(vL) + toNum(vP)}
                             </td>,
                           ];
                         })}
@@ -542,7 +756,7 @@ export function KeadaanSiswaView({
                 </tbody>
                 <tfoot className="bg-slate-100 border-t border-slate-300 font-bold text-slate-900 font-mono tabular-nums">
                   <tr>
-                    <td className="py-2.5 px-3 font-sans border-r border-slate-200">JUMLAH TOTAL</td>
+                    <td colSpan={isAggregateView ? 2 : 1} className="py-2.5 px-3 font-sans border-r border-slate-200">JUMLAH TOTAL</td>
                     <td className="py-2.5 px-2 text-right">{c2Totals.islamL}</td>
                     <td className="py-2.5 px-2 text-right">{c2Totals.islamP}</td>
                     <td className="py-2.5 px-2 text-right border-r border-slate-200">{c2Totals.islamL + c2Totals.islamP}</td>
@@ -597,14 +811,7 @@ export function KeadaanSiswaView({
             {canEdit && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = [
-                    ...siswaOap,
-                    { id: makeId('oap'), kelas: `Kelas ${siswaOap.length + 1}`, lakiLaki: 0, perempuan: 0 },
-                  ];
-                  onChangeOap(next);
-                  oapPagination.goToLastPageForCount(next.length);
-                }}
+                onClick={addOapRow}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -614,14 +821,34 @@ export function KeadaanSiswaView({
           </div>
 
           {siswaOap.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              Belum ada data siswa OAP untuk periode ini.
+            <div className="p-10 text-center space-y-3">
+              <p className="text-xs text-slate-500">Belum ada data siswa OAP untuk periode ini.</p>
+              {canEdit ? (
+                <button
+                  type="button"
+                  onClick={addOapRow}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Baris OAP
+                </button>
+              ) : isAggregateView && onOpenDataEntry ? (
+                <button
+                  type="button"
+                  onClick={onOpenDataEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah / Buka Pengisian Siswa
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full max-w-2xl text-xs border-collapse">
+              <table className="w-full max-w-3xl text-xs border-collapse">
                 <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
                   <tr>
+                    {isAggregateView && <th className="py-2.5 px-4 text-left font-semibold">Sekolah / Jenjang</th>}
                     <th className="py-2.5 px-4 text-left font-semibold">Kelas</th>
                     <th className="py-2.5 px-4 text-right font-semibold">Laki-laki (L)</th>
                     <th className="py-2.5 px-4 text-right font-semibold">Perempuan (P)</th>
@@ -635,17 +862,25 @@ export function KeadaanSiswaView({
                       onChangeOap(siswaOap.map((r) => (r.id === row.id ? { ...r, ...patch } : r)));
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/60">
+                        {isAggregateView && (
+                          <td className="py-2 px-4">
+                            <div className="font-semibold text-slate-800">{row._schoolName || '-'}</div>
+                            {row._jenjang && (
+                              <div className="text-[11px] font-mono text-blue-700">{row._jenjang}</div>
+                            )}
+                          </td>
+                        )}
                         <td className="py-2 px-4">
                           <input type="text" disabled={!canEdit} value={row.kelas} onChange={(e) => update({ kelas: e.target.value })} className={textInputClass} />
                         </td>
                         <td className="py-2 px-4 text-right">
-                          <input type="number" min={0} disabled={!canEdit} value={row.lakiLaki} onChange={(e) => update({ lakiLaki: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(row.lakiLaki)} onChange={(e) => update({ lakiLaki: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-4 text-right">
-                          <input type="number" min={0} disabled={!canEdit} value={row.perempuan} onChange={(e) => update({ perempuan: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(row.perempuan)} onChange={(e) => update({ perempuan: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-4 text-right font-mono tabular-nums font-bold text-slate-900">
-                          {row.lakiLaki + row.perempuan}
+                          {toNum(row.lakiLaki) + toNum(row.perempuan)}
                         </td>
                         {canEdit && (
                           <td className="py-2 px-3 text-center">
@@ -665,7 +900,7 @@ export function KeadaanSiswaView({
                 </tbody>
                 <tfoot className="bg-slate-100 border-t border-slate-300 font-bold text-slate-900 font-mono tabular-nums">
                   <tr>
-                    <td className="py-2.5 px-4 font-sans">JUMLAH TOTAL</td>
+                    <td colSpan={isAggregateView ? 2 : 1} className="py-2.5 px-4 font-sans">JUMLAH TOTAL</td>
                     <td className="py-2.5 px-4 text-right">{c3Totals.l}</td>
                     <td className="py-2.5 px-4 text-right">{c3Totals.p}</td>
                     <td className="py-2.5 px-4 text-right text-blue-900">{c3Totals.l + c3Totals.p}</td>
@@ -708,19 +943,7 @@ export function KeadaanSiswaView({
             {canEdit && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = [
-                    ...siswaDoMengulang,
-                    {
-                      id: makeId('do'),
-                      kelas: `Kelas ${siswaDoMengulang.length + 1}`,
-                      doL: 0, doP: 0,
-                      mengulangL: 0, mengulangP: 0,
-                    },
-                  ];
-                  onChangeDoMengulang(next);
-                  doPagination.goToLastPageForCount(next.length);
-                }}
+                onClick={addDoRow}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -730,14 +953,40 @@ export function KeadaanSiswaView({
           </div>
 
           {siswaDoMengulang.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              Belum ada data siswa Drop Out &amp; Mengulang untuk periode ini.
+            <div className="p-10 text-center space-y-3">
+              <p className="text-xs text-slate-500">
+                Belum ada data siswa Drop Out &amp; Mengulang untuk periode ini.
+              </p>
+              {canEdit ? (
+                <button
+                  type="button"
+                  onClick={addDoRow}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Baris DO &amp; Mengulang
+                </button>
+              ) : isAggregateView && onOpenDataEntry ? (
+                <button
+                  type="button"
+                  onClick={onOpenDataEntry}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah / Buka Pengisian Siswa
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full max-w-3xl text-xs border-collapse">
+              <table className="w-full max-w-4xl text-xs border-collapse">
                 <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
                   <tr>
+                    {isAggregateView && (
+                      <th rowSpan={2} className="py-2.5 px-4 text-left font-semibold border-r border-slate-200">
+                        Sekolah / Jenjang
+                      </th>
+                    )}
                     <th rowSpan={2} className="py-2.5 px-4 text-left font-semibold border-r border-slate-200">Kelas</th>
                     <th colSpan={3} className="py-1.5 px-3 text-center font-semibold border-b border-r border-slate-200">Drop Out (DO)</th>
                     <th colSpan={3} className="py-1.5 px-3 text-center font-semibold border-b border-slate-200">Mengulang</th>
@@ -760,26 +1009,34 @@ export function KeadaanSiswaView({
                       );
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/60">
+                        {isAggregateView && (
+                          <td className="py-2 px-4 border-r border-slate-100">
+                            <div className="font-semibold text-slate-800">{row._schoolName || '-'}</div>
+                            {row._jenjang && (
+                              <div className="text-[11px] font-mono text-blue-700">{row._jenjang}</div>
+                            )}
+                          </td>
+                        )}
                         <td className="py-2 px-4 border-r border-slate-100">
                           <input type="text" disabled={!canEdit} value={row.kelas} onChange={(e) => update({ kelas: e.target.value })} className={textInputClass} />
                         </td>
                         <td className="py-2 px-2 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.doL} onChange={(e) => update({ doL: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(row.doL)} onChange={(e) => update({ doL: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-2 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.doP} onChange={(e) => update({ doP: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(row.doP)} onChange={(e) => update({ doP: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-red-700 border-r border-slate-100">
-                          {row.doL + row.doP}
+                          {toNum(row.doL) + toNum(row.doP)}
                         </td>
                         <td className="py-2 px-2 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.mengulangL} onChange={(e) => update({ mengulangL: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(row.mengulangL)} onChange={(e) => update({ mengulangL: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-2 text-center">
-                          <input type="number" min={0} disabled={!canEdit} value={row.mengulangP} onChange={(e) => update({ mengulangP: parseNonNeg(e.target.value) })} className={numInputClass} />
+                          <input type="number" min={0} placeholder="-" disabled={!canEdit} value={formatNumericInputValue(row.mengulangP)} onChange={(e) => update({ mengulangP: parseBlankInt(e.target.value) })} className={numInputClass} />
                         </td>
                         <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-amber-700">
-                          {row.mengulangL + row.mengulangP}
+                          {toNum(row.mengulangL) + toNum(row.mengulangP)}
                         </td>
                         {canEdit && (
                           <td className="py-2 px-3 text-center">
@@ -799,7 +1056,7 @@ export function KeadaanSiswaView({
                 </tbody>
                 <tfoot className="bg-slate-100 border-t border-slate-300 font-bold text-slate-900 font-mono tabular-nums">
                   <tr>
-                    <td className="py-2.5 px-4 font-sans border-r border-slate-200">JUMLAH TOTAL</td>
+                    <td colSpan={isAggregateView ? 2 : 1} className="py-2.5 px-4 font-sans border-r border-slate-200">JUMLAH TOTAL</td>
                     <td className="py-2.5 px-2 text-right">{c4Totals.doL}</td>
                     <td className="py-2.5 px-2 text-right">{c4Totals.doP}</td>
                     <td className="py-2.5 px-3 text-right border-r border-slate-200 text-red-700">{c4Totals.doL + c4Totals.doP}</td>
