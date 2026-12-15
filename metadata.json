@@ -1,0 +1,8 @@
+{
+  "name": "Remix SIMLAPOR Satdik",
+  "description": "Aplikasi Laporan Bulanan Satuan Pendidikan berbasis Google Sheets dengan sinkronisasi data dua arah, grafik statistik bulanan, ekspor PDF resmi, dan akses multi-user berbasis peran operator sekolah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

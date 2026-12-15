@@ -1,0 +1,190 @@
+import { FileDown, FileSpreadsheet, FileText } from 'lucide-react';
+import {
+  type MonthlyReportData,
+  calcSiswaTingkatTotals,
+  formatPeriodeLabel,
+} from '../types/report';
+import {
+  type ExportSectionKey,
+  exportReportPdf,
+  exportSectionCsv,
+} from '../services/pdfExport';
+
+interface PusatUnduhanViewProps {
+  report: MonthlyReportData;
+}
+
+export function PusatUnduhanView({ report }: PusatUnduhanViewProps) {
+  const totalSiswa = report.siswaTingkat.reduce(
+    (acc, r) => acc + calcSiswaTingkatTotals(r).akhirTotal,
+    0
+  );
+  const totalUnitSarana = report.saprasSarana.reduce((s, r) => s + r.jumlah, 0);
+
+  const items: {
+    code: string;
+    key: ExportSectionKey;
+    title: string;
+    description: string;
+    summary: string;
+    orientation: string;
+    csvKey?: 'C' | 'D' | 'E' | 'sapras';
+  }[] = [
+    {
+      code: 'Bagian A',
+      key: 'A',
+      title: 'Ringkasan Eksekutif & Rekapitulasi Dashboard',
+      description: 'Ikhtisar indikator utama siswa, guru, tendik, OAP, DO/mengulang, dan sarpras bulanan.',
+      summary: `Periode ${formatPeriodeLabel(report.periode)}`,
+      orientation: 'A4 Potret',
+    },
+    {
+      code: 'Bagian B',
+      key: 'B',
+      title: 'Identitas Satuan Pendidikan',
+      description: 'NPSN, alamat lengkap, status negeri/swasta (beserta data yayasan), akreditasi, izin & sertifikat tanah.',
+      summary: report.identitas.namaSekolah || 'Belum diisi',
+      orientation: 'A4 Potret',
+    },
+    {
+      code: 'Bagian C',
+      key: 'C',
+      title: 'Laporan Keadaan Siswa (4 Tabel Lengkap)',
+      description: 'Menurut Tingkat/Kelas, Menurut Agama/Kelas, Siswa OAP, serta Siswa Drop Out & Mengulang.',
+      summary: `${report.siswaTingkat.length} kelas · ${totalSiswa} siswa akhir bulan`,
+      orientation: 'A4 Lanskap',
+      csvKey: 'C',
+    },
+    {
+      code: 'Bagian D',
+      key: 'D',
+      title: 'Daftar Keadaan Guru',
+      description: 'Biodata lengkap, NIP, NIK, NUPTK, Karpeg, Pangkat/Golongan, SK CPNS/PNS/PPPK, Sertifikasi & Ijazah.',
+      summary: `${report.guru.length} guru terdata`,
+      orientation: 'A4 Lanskap',
+      csvKey: 'D',
+    },
+    {
+      code: 'Bagian E',
+      key: 'E',
+      title: 'Daftar Keadaan Tenaga Kependidikan (Tendik)',
+      description: 'Biodata lengkap, NIP, NIK, NUPTK, Karpeg, Pangkat/Golongan, SK CPNS/PNS, Ijazah & TMT Tugas.',
+      summary: `${report.tendik.length} tendik terdata`,
+      orientation: 'A4 Lanskap',
+      csvKey: 'E',
+    },
+    {
+      code: 'Sarpras',
+      key: 'sapras',
+      title: 'Keadaan Sarana dan Prasarana',
+      description: 'Daftar Ruangan (panjang, lebar, luas, kondisi, % kerusakan) serta Daftar Sarana peralatan.',
+      summary: `${report.saprasRuangan.length} ruangan · ${totalUnitSarana} unit sarana`,
+      orientation: 'A4 Lanskap',
+      csvKey: 'sapras',
+    },
+    {
+      code: 'Pengantar',
+      key: 'surat',
+      title: 'Surat Pengantar Resmi Berkop Sekolah',
+      description: 'Surat pengantar penyampaian laporan bulanan ke Dinas Pendidikan lengkap dengan kolom tanda tangan.',
+      summary: report.suratPengantar.nomorSurat || 'Nomor surat belum diisi',
+      orientation: 'A4 Potret',
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-slate-500">
+            Arsip &amp; Ekspor Dokumen · {formatPeriodeLabel(report.periode)}
+          </p>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-0.5">
+            Pusat Unduhan (A, B, C, D, E)
+          </h1>
+        </div>
+      </div>
+
+      {/* Primary Bundle Banner */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+        <div className="flex items-start gap-4">
+          <div className="w-11 h-11 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+            <FileText className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Paket Laporan Bulanan Lengkap (Surat Pengantar + Bagian A s.d. E + Sarpras)
+            </h2>
+            <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
+              Menggabungkan seluruh dokumen laporan bulanan periode{' '}
+              <strong className="font-semibold text-slate-900">
+                {formatPeriodeLabel(report.periode)}
+              </strong>{' '}
+              ke dalam satu berkas PDF siap cetak dengan tata letak potret dan lanskap otomatis.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => exportReportPdf(report, 'lengkap')}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <FileDown className="w-4 h-4" />
+          Unduh Paket PDF Lengkap
+        </button>
+      </div>
+
+      {/* Individual Downloads Table */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200">
+          <h2 className="text-sm font-bold text-slate-900">Unduh Per Bagian Laporan</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Pilih masing-masing bagian A sampai E, Sarpras, atau Surat Pengantar untuk diunduh terpisah.
+          </p>
+        </div>
+
+        <div className="divide-y divide-slate-100">
+          {items.map((item) => (
+            <div
+              key={item.key}
+              className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <span className="font-mono font-semibold text-blue-700">{item.code}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{item.orientation}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-slate-700">{item.summary}</span>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">{item.title}</h3>
+                <p className="text-xs text-slate-600">{item.description}</p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {item.csvKey && (
+                  <button
+                    type="button"
+                    onClick={() => exportSectionCsv(report, item.csvKey!)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => exportReportPdf(report, item.key)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  Unduh PDF
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
