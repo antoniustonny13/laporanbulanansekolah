@@ -10,6 +10,8 @@ import {
   Search,
   AlertCircle,
   CheckCircle2,
+  UploadCloud,
+  RefreshCw,
 } from 'lucide-react';
 import {
   JENJANG_OPTIONS,
@@ -26,6 +28,7 @@ import {
   createOperator,
   deleteOperator,
   resetOperatorPassword,
+  syncOperatorsToSheet,
   updateOperator,
 } from '../services/apiClient';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -74,6 +77,7 @@ export function ManajemenOperatorView({
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [jenjangFilter, setJenjangFilter] = useState<JenjangFilter>('ALL');
   const [busy, setBusy] = useState(false);
+  const [syncingSheet, setSyncingSheet] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -264,6 +268,22 @@ export function ManajemenOperatorView({
     }
   };
 
+  const handleSyncSheet = async () => {
+    setSyncingSheet(true);
+    setError(null);
+    try {
+      const res = await syncOperatorsToSheet();
+      notifySuccess(
+        res.message ||
+          `Berhasil menyinkronkan ${res.syncedOperators} akun operator ke Google Sheet.`
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Gagal menyinkronkan akun operator ke Google Sheet.');
+    } finally {
+      setSyncingSheet(false);
+    }
+  };
+
   const inputClass =
     'w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600';
 
@@ -288,14 +308,29 @@ export function ManajemenOperatorView({
             Ubah Sandi Saya
           </button>
           {canManage && (
-            <button
-              type="button"
-              onClick={() => setAddOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Tambah Operator Baru
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={syncingSheet || busy}
+                onClick={handleSyncSheet}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+              >
+                {syncingSheet ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <UploadCloud className="w-3.5 h-3.5" />
+                )}
+                {syncingSheet ? 'Menyinkronkan...' : 'Sinkronkan Akun ke Sheet'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Operator Baru
+              </button>
+            </>
           )}
         </div>
       </div>

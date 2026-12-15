@@ -43,7 +43,7 @@ var TAB_HEADERS = {
   SAPRAS_RUANGAN: ['ID_Sekolah','Nama_Sekolah','Periode','Nama_Ruangan','Panjang','Lebar','Luas','Kondisi','Persentase_Kerusakan'],
   SAPRAS_SARANA: ['ID_Sekolah','Nama_Sekolah','Periode','Jenis_Sarana','Nama_Ruangan','Jumlah','Kondisi'],
   SURAT: ['ID_Sekolah','Nama_Sekolah','Periode','Nomor_Surat','Lampiran','Perihal','Tujuan_Yth','Tujuan_Alamat','Tempat_Tanggal','Kepala_Sekolah','NIP_Kepsek','Operator','NIP_Operator'],
-  OPERATOR: ['ID_Sekolah','Nama_Sekolah','Username','Nama','Email','Peran','NPSN','Jabatan','Aktif'],
+  OPERATOR: ['ID_Sekolah','Nama_Sekolah','Username','Nama','Email','Peran','NPSN','Jabatan','Aktif','Status_Sandi'],
   LOG: ['Timestamp','ID_Sekolah','Nama_Sekolah','Periode','Aksi','Operator','Peran','Ringkasan'],
   STORE: ['Key','Payload','UpdatedAt']
 };
@@ -358,6 +358,7 @@ function readJsonStore(ss) {
   var result = {
     identitasByKey: {},
     reportsByKeyAndPeriod: {},
+    operatorsByKey: {},
     legacyIdentitas: null,
     legacyReportsByPeriod: {}
   };
@@ -373,6 +374,9 @@ function readJsonStore(ss) {
     } else if (k.indexOf('IDENTITAS_') === 0) {
       var idKey = normalizeSchoolKey(k.slice('IDENTITAS_'.length));
       if (idKey) result.identitasByKey[idKey] = parsed;
+    } else if (k.indexOf('OPERATORS_') === 0) {
+      var opKey = normalizeSchoolKey(k.slice('OPERATORS_'.length));
+      if (opKey && Array.isArray(parsed)) result.operatorsByKey[opKey] = parsed;
     } else if (k.indexOf('REPORT_') === 0) {
       var rest = k.slice('REPORT_'.length);
       if (/^\\d{4}-\\d{2}$/.test(rest)) {
@@ -391,6 +395,95 @@ function readJsonStore(ss) {
     }
   }
   return result;
+}
+
+function readOperatorsForSchool(ss, effectiveKey, targetKey, effectiveNpsn, storeData, legacyMeta) {
+  var byUsername = {};
+  var order = [];
+
+  function addOp(op) {
+    if (!op) return;
+    var uname = cleanText(op.username).toLowerCase();
+    if (!uname) return;
+    if (!byUsername[uname]) {
+      order.push(uname);
+      byUsername[uname] = {};
+    }
+    var cur = byUsername[uname];
+    cur.id = op.id || cur.id || '';
+    cur.username = uname;
+    cur.nama = cleanText(op.nama) || cur.nama || uname;
+    cur.email = cleanText(op.email).toLowerCase() || cur.email || '';
+    cur.peran = cleanText(op.peran) || cur.peran || 'operator_sekolah';
+    cur.schoolId = normalizeSchoolKey(op.schoolId) || cur.schoolId || effectiveKey || targetKey || '';
+    cur.jenjang = cleanText(op.jenjang) || cur.jenjang || '';
+    cur.npsn = cleanText(op.npsn) || cur.npsn || effectiveNpsn || '';
+    cur.namaSekolah = cleanText(op.namaSekolah) || cur.namaSekolah || '';
+    cur.jabatan = cleanText(op.jabatan) || cur.jabatan || 'Operator Sekolah';
+    if (typeof op.aktif === 'boolean') cur.aktif = op.aktif;
+    else if (op.aktif !== undefined && op.aktif !== '') cur.aktif = cleanText(op.aktif).toUpperCase() !== 'TIDAK';
+    else if (cur.aktif === undefined) cur.aktif = true;
+    if (typeof op.registered === 'boolean') cur.registered = op.registered;
+    if (op.registeredAt) cur.registeredAt = cleanText(op.registeredAt);
+    if (op.createdAt) cur.createdAt = cleanText(op.createdAt);
+    if (op.passwordHash) cur.passwordHash = cleanText(op.passwordHash);
+    if (op.passwordSalt) cur.passwordSalt = cleanText(op.passwordSalt);
+  }
+
+  // 1. Load salted passwordHash + passwordSalt snapshots from _SIMLAPOR_JSON
+  var jsonOps = (effectiveKey && storeData.operatorsByKey[effectiveKey]) || (targetKey && storeData.operatorsByKey[targetKey]) || null;
+  if (!jsonOps && effectiveNpsn) {
+    var opKeys = Object.keys(storeData.operatorsByKey);
+    for (var okIdx = 0; okIdx < opKeys.length; okIdx++) {
+      var list = storeData.operatorsByKey[opKeys[okIdx]] || [];
+      for (var li = 0; li < list.length; li++) {
+        if (normalizeNpsn(list[li] && list[li].npsn) === effectiveNpsn) {
+          jsonOps = list;
+          break;
+        }
+      }
+      if (jsonOps) break;
+    }
+  }
+  if (Array.isArray(jsonOps)) {
+    for (var ji = 0; ji < jsonOps.length; ji++) addOp(jsonOps[ji]);
+  }
+
+  // 2. Merge visible Pengguna_Operator tab rows (in case admin edited Aktif/Nama/Jabatan directly)
+  var opSh = ss.getSheetByName(TABS.OPERATOR);
+  if (opSh) {
+    var vals = opSh.getDataRange().getValues();
+    if (vals.length >= 2) {
+      var hasSchoolCol = cleanText(vals[0][0]) === 'ID_Sekolah';
+      for (var r = 1; r < vals.length; r++) {
+        if (isBlankRow(vals[r])) continue;
+        var row = hasSchoolCol
+          ? normalizeRowWidth(vals[r], TAB_HEADERS.OPERATOR.length)
+          : normalizeRowWidth([legacyMeta.schoolKey, legacyMeta.schoolName].concat(vals[r]), TAB_HEADERS.OPERATOR.length);
+        var rKey = normalizeSchoolKey(row[0]);
+        var rNpsn = normalizeNpsn(row[6]);
+        var matched =
+          (!effectiveKey && !targetKey && !effectiveNpsn) ||
+          (effectiveKey && rKey === effectiveKey) ||
+          (targetKey && rKey === targetKey) ||
+          (effectiveNpsn && (rNpsn === effectiveNpsn || rKey === 'sch-' + effectiveNpsn));
+        if (!matched) continue;
+        addOp({
+          schoolId: rKey,
+          namaSekolah: cleanText(row[1]),
+          username: cleanText(row[2]),
+          nama: cleanText(row[3]),
+          email: cleanText(row[4]),
+          peran: cleanText(row[5]),
+          npsn: cleanText(row[6]),
+          jabatan: cleanText(row[7]),
+          aktif: cleanText(row[8]).toUpperCase() !== 'TIDAK'
+        });
+      }
+    }
+  }
+
+  return order.map(function (u) { return byUsername[u]; });
 }
 
 function buildSingleSchoolPayload(ss, requestedKey, requestedNpsn, periode, storeData, identitasEntries, legacyMeta, tz) {
@@ -681,11 +774,14 @@ function buildSingleSchoolPayload(ss, requestedKey, requestedNpsn, periode, stor
     };
   }
 
+  var operators = readOperatorsForSchool(ss, effectiveKey, targetKey, effectiveNpsn, storeData, legacyMeta);
+
   return {
     schoolId: effectiveKey || targetKey || '',
-    found: Boolean(identitas || report),
+    found: Boolean(identitas || report || operators.length > 0),
     identitas: identitas,
-    report: report
+    report: report,
+    operators: operators
   };
 }
 
@@ -741,7 +837,8 @@ function doGet(e) {
           schools.push({
             schoolId: payload.schoolId,
             identitas: payload.identitas,
-            report: payload.report
+            report: payload.report,
+            operators: payload.operators || []
           });
         }
       }
@@ -765,7 +862,8 @@ function doGet(e) {
       spreadsheetTitle: ss.getName(),
       spreadsheetUrl: ss.getUrl(),
       identitas: single.identitas,
-      report: single.report
+      report: single.report,
+      operators: single.operators || []
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({
@@ -790,15 +888,54 @@ function doPost(e) {
     var ss = getTargetSpreadsheet();
     var tz = ss.getSpreadsheetTimeZone ? ss.getSpreadsheetTimeZone() : 'GMT+7';
     var body = JSON.parse(e.postData.contents);
+    var legacyMeta = detectLegacySchoolMeta(ss);
+    var store = getOrCreateSheet(ss, TABS.STORE, TAB_HEADERS.STORE);
+
+    // Mode khusus sinkronisasi akun operator (termasuk hash sandi terenkripsi) tanpa mengubah tab laporan
+    if (body.action === 'sync_operators') {
+      var groups = Array.isArray(body.schools)
+        ? body.schools
+        : [{ schoolId: body.schoolId, schoolName: body.schoolName, operators: body.operators || [] }];
+      var syncedSchools = 0;
+      var syncedOps = 0;
+      for (var gi = 0; gi < groups.length; gi++) {
+        var grp = groups[gi] || {};
+        var grpKey = normalizeSchoolKey(grp.schoolId || '');
+        if (!grpKey) continue;
+        var grpName = String(grp.schoolName || grpKey).trim();
+        var grpOps = Array.isArray(grp.operators) ? grp.operators : [];
+        upsertJsonKey(store, 'OPERATORS_' + grpKey, JSON.stringify(grpOps));
+        writeSchoolTab(ss, TABS.OPERATOR, grpKey, TAB_HEADERS.OPERATOR,
+          grpOps.map(function (o) {
+            return [
+              grpKey, grpName, o.username, o.nama, o.email, o.peran, o.npsn, o.jabatan,
+              o.aktif !== false ? 'YA' : 'TIDAK',
+              (o.passwordHash && o.passwordSalt) ? 'Tersimpan (Terenkripsi)' : 'Belum Diatur'
+            ];
+          }),
+          function (legacyRow) {
+            var legNpsn = cleanText(legacyRow[4]);
+            var legKey = legNpsn ? resolveSchoolKey('', { npsn: legNpsn }) : legacyMeta.schoolKey;
+            return [legKey, legacyMeta.schoolName].concat(legacyRow);
+          }
+        );
+        syncedSchools += 1;
+        syncedOps += grpOps.length;
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        ok: true,
+        syncedSchools: syncedSchools,
+        syncedOperators: syncedOps
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     var periode = normalizePeriodeKey(body.periode || '', tz);
     var r = body.report || {};
     var id = r.identitas || {};
     var schoolKey = resolveSchoolKey(body.schoolId || r.schoolId, id);
     var schoolName = String(id.namaSekolah || schoolKey).trim();
-    var legacyMeta = detectLegacySchoolMeta(ss);
 
     // 1. Simpan snapshot JSON terpisah per ID_Sekolah & Periode agar sekolah lain tidak saling menimpa
-    var store = getOrCreateSheet(ss, TABS.STORE, TAB_HEADERS.STORE);
     upsertJsonKey(store, 'IDENTITAS_' + schoolKey, JSON.stringify(id));
     if (periode) {
       upsertJsonKey(store, 'REPORT_' + schoolKey + '_' + periode, JSON.stringify(r));
@@ -876,9 +1013,19 @@ function doPost(e) {
       ]], legacyMeta);
     }
 
-    // 4. Operator per sekolah (tidak menimpa operator sekolah lain)
+    // 4. Operator per sekolah (tidak menimpa operator sekolah lain; simpan hash sandi terenkripsi di _SIMLAPOR_JSON)
+    var pushOperators = Array.isArray(body.operators) ? body.operators : [];
+    if (pushOperators.length > 0) {
+      upsertJsonKey(store, 'OPERATORS_' + schoolKey, JSON.stringify(pushOperators));
+    }
     writeSchoolTab(ss, TABS.OPERATOR, schoolKey, TAB_HEADERS.OPERATOR,
-      (body.operators || []).map(function (o) { return [schoolKey,schoolName,o.username,o.nama,o.email,o.peran,o.npsn,o.jabatan,o.aktif ? 'YA' : 'TIDAK']; }),
+      pushOperators.map(function (o) {
+        return [
+          schoolKey, schoolName, o.username, o.nama, o.email, o.peran, o.npsn, o.jabatan,
+          o.aktif !== false ? 'YA' : 'TIDAK',
+          (o.passwordHash && o.passwordSalt) ? 'Tersimpan (Terenkripsi)' : 'Belum Diatur'
+        ];
+      }),
       function (legacyRow) {
         var legNpsn = cleanText(legacyRow[4]);
         var legKey = legNpsn ? resolveSchoolKey('', { npsn: legNpsn }) : legacyMeta.schoolKey;

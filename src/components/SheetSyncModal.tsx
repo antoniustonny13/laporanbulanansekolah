@@ -187,6 +187,9 @@ export function SheetSyncModal({
                 <li>Hapus seluruh isi lama di <span className="font-mono">Code.gs</span> (<strong>Ctrl+A</strong> lalu <strong>Delete</strong>), salin &amp; tempel kode Apps Script SIMLAPOR, pilih fungsi <span className="font-mono font-semibold text-slate-800">setupSheets</span> lalu klik <strong>Jalankan (Run)</strong> sekali untuk otorisasi dan membuat seluruh tab otomatis.</li>
                 <li>Klik <strong>Terapkan (Deploy) → Deployment Baru → Aplikasi Web</strong> (Jalankan sebagai: <em>Saya</em>, Akses: <em>Siapa saja / Anyone</em>), lalu tempelkan URL Web App (<span className="font-mono">https://script.google.com/macros/s/.../exec</span>) di kolom atas dan simpan. Jika memperbarui kode lama, pilih <strong>Terapkan → Kelola deployment → Edit → Versi baru</strong> agar pembaruan langsung aktif.</li>
               </ol>
+              <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-md px-3 py-2">
+                Pembaruan <span className="font-mono">Code.gs</span> juga mengaktifkan penyimpanan kata sandi terenkripsi akun operator di Google Sheet agar sekolah dapat langsung melakukan <strong>Registrasi Sekolah &amp; Tarik Data</strong>. Setelah memperbarui deployment, klik <strong>Sinkronkan Akun ke Sheet</strong> pada menu <strong>Manajemen Pengguna</strong>.
+              </p>
 
               {showScript && (
                 <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-[11px] font-mono overflow-x-auto max-h-56">

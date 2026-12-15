@@ -536,5 +536,72 @@ test('doGet supports mode=all for Admin Dinas to pull all schools at once and re
   assert.equal(missingRes.found, false);
   assert.equal(missingRes.identitas, null);
   assert.equal(missingRes.report, null);
+  assert.deepEqual(missingRes.operators, []);
 });
+
+test('doPost action=sync_operators stores salted passwordHash in _SIMLAPOR_JSON and doGet returns operators without exposing raw hash in visible tab', () => {
+  const { sandbox, sheets } = createMockAppsScriptEnv();
+  vm.runInContext(buildAppsScriptTemplate(), sandbox);
+
+  const hashA = 'a'.repeat(128);
+  const saltA = 's'.repeat(32);
+
+  const syncRes = JSON.parse(
+    sandbox.doPost({
+      postData: {
+        contents: JSON.stringify({
+          action: 'sync_operators',
+          schools: [
+            {
+              schoolId: 'sch-60301780',
+              schoolName: 'SD Negeri 03 Nabire',
+              operators: [
+                {
+                  id: 'op-1',
+                  username: '60301780',
+                  nama: 'Operator SDN 03',
+                  email: '60301780@satdik.sch.id',
+                  peran: 'operator_sekolah',
+                  schoolId: 'sch-60301780',
+                  jenjang: 'SD',
+                  npsn: '60301780',
+                  namaSekolah: 'SD Negeri 03 Nabire',
+                  jabatan: 'Operator Sekolah',
+                  aktif: true,
+                  passwordHash: hashA,
+                  passwordSalt: saltA,
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    }).text
+  );
+
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.syncedSchools, 1);
+  assert.equal(syncRes.syncedOperators, 1);
+
+  // Visible Pengguna_Operator tab shows Status_Sandi label, never the raw hash or plaintext
+  const opSheetRows = sheets.get('Pengguna_Operator') || [];
+  assert.equal(opSheetRows.length, 2);
+  assert.equal(opSheetRows[0][9], 'Status_Sandi');
+  assert.equal(opSheetRows[1][9], 'Tersimpan (Terenkripsi)');
+  assert.equal(opSheetRows[1].join(',').includes(hashA), false);
+
+  // doGet returns the operator including passwordHash & passwordSalt for server-side verification
+  const pulled = JSON.parse(
+    sandbox.doGet({
+      parameter: { schoolId: 'sch-60301780', npsn: '60301780', periode: '2026-12' },
+    }).text
+  );
+  assert.equal(pulled.ok, true);
+  assert.equal(pulled.found, true);
+  assert.equal(pulled.operators.length, 1);
+  assert.equal(pulled.operators[0].username, '60301780');
+  assert.equal(pulled.operators[0].passwordHash, hashA);
+  assert.equal(pulled.operators[0].passwordSalt, saltA);
+});
+
 

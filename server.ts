@@ -44,6 +44,12 @@ import {
   buildCopiedPeriodPayload,
   summarizePeriodPayload,
 } from './src/utils/periodCopy.ts';
+import {
+  findMatchingSheetOperator,
+  hasStoredPasswordHash,
+  mergeSheetOperatorsIntoLocal,
+  serializeOperatorForSheet,
+} from './src/utils/operatorSheetSync.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
@@ -692,72 +698,62 @@ export async function startServer() {
       return;
     }
 
-    const user = db.operators.find(
-      (o) => o.username.toLowerCase() === rawUsername || o.email.toLowerCase() === rawUsername
-    );
-
-    if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+    const recordFailedAttempt = () => {
       const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
       loginAttempts.set(rateKey, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
-      res.status(401).json({
-        error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
-      });
-      return;
-    }
+    };
 
-    if (!user.aktif) {
-      res.status(403).json({
-        error: 'Akun operator ini sedang dinonaktifkan. Hubungi Admin Dinas / Koordinator.',
-      });
-      return;
-    }
-
-    if (user.peran === 'admin_dinas') {
-      res.status(400).json({
-        error: 'Akun Admin Dinas tidak perlu registrasi sekolah. Silakan langsung masuk melalui halaman login.',
-      });
-      return;
-    }
-
-    const expectedSchoolId = normalizeSchoolIdInput(user.schoolId || '');
-    if (!expectedSchoolId || rawSchoolId !== expectedSchoolId) {
-      res.status(400).json({
-        error:
-          'ID Sekolah tidak sesuai dengan data yang didaftarkan oleh Admin. Periksa kembali ID Sekolah Anda.',
-      });
-      return;
-    }
-
-    const existingSchool = db.schools[expectedSchoolId];
-    const expectedNpsn = normalizeNpsnInput(
-      user.npsn || existingSchool?.identitas?.npsn || ''
+    let user = db.operators.find(
+      (o) => o.username.toLowerCase() === rawUsername || o.email.toLowerCase() === rawUsername
     );
-    if (expectedNpsn && rawNpsn !== expectedNpsn) {
-      res.status(400).json({
-        error:
-          'NPSN Sekolah tidak sesuai dengan data yang didaftarkan oleh Admin. Periksa kembali NPSN Anda.',
-      });
-      return;
+    const localPasswordOk = Boolean(
+      user && verifyPassword(password, user.passwordSalt, user.passwordHash)
+    );
+
+    if (user && localPasswordOk) {
+      if (!user.aktif) {
+        res.status(403).json({
+          error: 'Akun operator ini sedang dinonaktifkan. Hubungi Admin Dinas / Koordinator.',
+        });
+        return;
+      }
+      if (user.peran === 'admin_dinas') {
+        res.status(400).json({
+          error: 'Akun Admin Dinas tidak perlu registrasi sekolah. Silakan langsung masuk melalui halaman login.',
+        });
+        return;
+      }
+      const expectedSchoolId = normalizeSchoolIdInput(user.schoolId || '');
+      if (!expectedSchoolId || rawSchoolId !== expectedSchoolId) {
+        res.status(400).json({
+          error:
+            'ID Sekolah tidak sesuai dengan data yang didaftarkan oleh Admin. Periksa kembali ID Sekolah Anda.',
+        });
+        return;
+      }
+      const existingSchool = db.schools[expectedSchoolId];
+      const expectedNpsn = normalizeNpsnInput(
+        user.npsn || existingSchool?.identitas?.npsn || ''
+      );
+      if (expectedNpsn && rawNpsn !== expectedNpsn) {
+        res.status(400).json({
+          error:
+            'NPSN Sekolah tidak sesuai dengan data yang didaftarkan oleh Admin. Periksa kembali NPSN Anda.',
+        });
+        return;
+      }
     }
 
-    loginAttempts.delete(rateKey);
-
-    const school =
-      existingSchool ||
-      ensureSchoolRecord(db, {
-        schoolId: expectedSchoolId,
-        jenjang: user.jenjang,
-        npsn: user.npsn || String(req.body?.npsn || '').trim(),
-        namaSekolah: user.namaSekolah,
-      });
-
-    const activeConfig = school.sheetConfig?.webAppUrl
-      ? school.sheetConfig
-      : db.sheetConfig?.webAppUrl
-        ? db.sheetConfig
-        : getEffectiveSheetConfig(undefined, true);
-
+    const candidateSchool = db.schools[rawSchoolId];
+    const activeConfig = getEffectiveSheetConfig(candidateSchool, true);
     if (!activeConfig.webAppUrl) {
+      if (!localPasswordOk) {
+        recordFailedAttempt();
+        res.status(401).json({
+          error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
+        });
+        return;
+      }
       res.status(400).json({
         error:
           'Koneksi Google Sheet belum diatur oleh Admin Dinas. Hubungi Admin untuk mengatur URL Google Apps Script terlebih dahulu.',
@@ -769,8 +765,8 @@ export async function startServer() {
       const url = new URL(validateAppsScriptUrl(activeConfig.webAppUrl).toString());
       url.searchParams.set('action', 'pull');
       url.searchParams.set('periode', targetPeriode);
-      url.searchParams.set('schoolId', school.schoolId);
-      const cleanNpsnParam = String(req.body?.npsn || school.identitas.npsn || user.npsn || '').trim();
+      url.searchParams.set('schoolId', rawSchoolId);
+      const cleanNpsnParam = String(req.body?.npsn || candidateSchool?.identitas?.npsn || user?.npsn || '').trim();
       if (cleanNpsnParam) {
         url.searchParams.set('npsn', cleanNpsnParam);
       }
@@ -780,15 +776,100 @@ export async function startServer() {
         data.identitas && typeof data.identitas === 'object' ? data.identitas : null;
       const pulledReport =
         data.report && typeof data.report === 'object' ? data.report : null;
+      const sheetOp = findMatchingSheetOperator(data.operators, {
+        username: rawUsername,
+        schoolId: rawSchoolId,
+        npsn: rawNpsn,
+      });
 
-      if (data.found === false || (!pulledIdentitas && !pulledReport)) {
+      // If local credentials were missing or stale, verify against encrypted password hash in Google Sheet
+      if (!localPasswordOk) {
+        if (!sheetOp) {
+          recordFailedAttempt();
+          res.status(401).json({
+            error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
+          });
+          return;
+        }
+        if (!hasStoredPasswordHash(sheetOp)) {
+          recordFailedAttempt();
+          res.status(409).json({
+            error:
+              'Akun operator ditemukan di Google Sheet, namun kata sandi terenkripsi belum tersimpan di database Google Sheet. Minta Admin Dinas memperbarui skrip Code.gs di Google Sheet lalu klik "Sinkronkan Akun ke Sheet" pada Manajemen Pengguna.',
+          });
+          return;
+        }
+        if (!verifyPassword(password, sheetOp.passwordSalt!, sheetOp.passwordHash!)) {
+          recordFailedAttempt();
+          res.status(401).json({
+            error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
+          });
+          return;
+        }
+        if (!sheetOp.aktif) {
+          res.status(403).json({
+            error: 'Akun operator ini sedang dinonaktifkan. Hubungi Admin Dinas / Koordinator.',
+          });
+          return;
+        }
+
+        mergeSheetOperatorsIntoLocal(
+          db.operators,
+          [sheetOp],
+          {
+            schoolId: rawSchoolId,
+            jenjang: sheetOp.jenjang,
+            npsn: cleanNpsnParam || sheetOp.npsn,
+            namaSekolah: pulledIdentitas?.namaSekolah || sheetOp.namaSekolah,
+          },
+          () => `op-${crypto.randomUUID().slice(0, 8)}`
+        );
+        user = db.operators.find((o) => o.username.toLowerCase() === sheetOp.username.toLowerCase());
+      }
+
+      if (!user) {
+        recordFailedAttempt();
+        res.status(401).json({
+          error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
+        });
+        return;
+      }
+
+      loginAttempts.delete(rateKey);
+
+      const school =
+        db.schools[rawSchoolId] ||
+        ensureSchoolRecord(db, {
+          schoolId: rawSchoolId,
+          jenjang: user.jenjang,
+          npsn: user.npsn || cleanNpsnParam,
+          namaSekolah: pulledIdentitas?.namaSekolah || user.namaSekolah,
+        });
+
+      if (data.found === false || (!pulledIdentitas && !pulledReport && !sheetOp)) {
         res.status(404).json({
           error: `Data untuk sekolah ${school.identitas.namaSekolah || school.schoolId} (NPSN ${cleanNpsnParam}) pada periode ${formatPeriodeLabel(targetPeriode)} belum ditemukan di Google Sheet. Pastikan data sudah tersedia di Google Sheet atau pilih periode yang sesuai.`,
         });
         return;
       }
 
-      applyPulledSchoolPayload(school, targetPeriode, pulledIdentitas, pulledReport);
+      if (pulledIdentitas || pulledReport) {
+        applyPulledSchoolPayload(school, targetPeriode, pulledIdentitas, pulledReport);
+      }
+
+      if (Array.isArray(data.operators) && data.operators.length > 0) {
+        mergeSheetOperatorsIntoLocal(
+          db.operators,
+          data.operators,
+          {
+            schoolId: school.schoolId,
+            jenjang: school.jenjang,
+            npsn: school.identitas.npsn || cleanNpsnParam,
+            namaSekolah: school.identitas.namaSekolah || user.namaSekolah,
+          },
+          () => `op-${crypto.randomUUID().slice(0, 8)}`
+        );
+      }
 
       if (data.spreadsheetTitle && typeof data.spreadsheetTitle === 'string') {
         school.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
@@ -830,6 +911,11 @@ export async function startServer() {
       school.updatedAt = nowIso;
       saveDb(db);
 
+      // If Google Sheet didn't have this operator's encrypted password hash yet, backfill it cleanly
+      if (!hasStoredPasswordHash(sheetOp)) {
+        void syncOperatorsToGoogleSheet([school.schoolId]);
+      }
+
       res.json({
         ok: true,
         username: user.username,
@@ -857,7 +943,7 @@ export async function startServer() {
     res.json({ user: sanitizeUser(req.currentUser!) });
   });
 
-  app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, res) => {
     const currentPassword = String(req.body?.currentPassword || '');
     const newPassword = String(req.body?.newPassword || '');
 
@@ -874,6 +960,9 @@ export async function startServer() {
     user.passwordHash = hash;
     user.passwordSalt = salt;
     saveDb(db);
+    if (user.peran !== 'admin_dinas' && user.schoolId) {
+      await syncOperatorsToGoogleSheet([user.schoolId]);
+    }
     res.json({ ok: true });
   });
 
@@ -884,7 +973,25 @@ export async function startServer() {
     });
   });
 
-  app.post('/api/users', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.post('/api/users/sync-sheet', requireAuth, requireAdmin, async (_req: AuthedRequest, res) => {
+    const result = await syncOperatorsToGoogleSheet();
+    if (!result.synced) {
+      res.status(result.statusCode || 400).json({
+        error:
+          result.warning ||
+          'Gagal menyinkronkan akun operator ke Google Sheet. Pastikan URL Apps Script sudah diatur dan Code.gs sudah diperbarui.',
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      syncedSchools: result.syncedSchools,
+      syncedOperators: result.syncedOperators,
+      message: `Berhasil menyinkronkan ${result.syncedOperators} akun operator (${result.syncedSchools} sekolah) beserta kata sandi terenkripsi ke Google Sheet.`,
+    });
+  });
+
+  app.post('/api/users', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const {
       username,
       email,
@@ -953,7 +1060,6 @@ export async function startServer() {
         npsn: cleanNpsn,
         namaSekolah: cleanSekolah,
       });
-      // Sync school profile jenjang/name/npsn when newly created or updated
       schoolRec.jenjang = resolvedJenjang;
       schoolRec.identitas.jenjang = resolvedJenjang;
       if (cleanNpsn && !schoolRec.identitas.npsn) schoolRec.identitas.npsn = cleanNpsn;
@@ -983,16 +1089,30 @@ export async function startServer() {
 
     db.operators.push(created);
     saveDb(db);
-    res.status(201).json({ operator: sanitizeUser(created) });
+
+    let sheetSynced = false;
+    let sheetSyncWarning: string | undefined;
+    if (resolvedSchoolId) {
+      const syncRes = await syncOperatorsToGoogleSheet([resolvedSchoolId]);
+      sheetSynced = syncRes.synced;
+      sheetSyncWarning = syncRes.warning;
+    }
+
+    res.status(201).json({
+      operator: sanitizeUser(created),
+      sheetSynced,
+      sheetSyncWarning,
+    });
   });
 
-  app.put('/api/users/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.put('/api/users/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const target = db.operators.find((o) => o.id === req.params.id);
     if (!target) {
       res.status(404).json({ error: 'Pengguna operator tidak ditemukan.' });
       return;
     }
 
+    const prevSchoolId = target.schoolId;
     const { nama, email, peran, schoolId, jenjang, npsn, namaSekolah, jabatan, aktif } =
       req.body ?? {};
     const nextRole =
@@ -1062,14 +1182,26 @@ export async function startServer() {
     }
 
     saveDb(db);
-    res.json({ operator: sanitizeUser(target) });
+
+    const affectedSchools = Array.from(
+      new Set([prevSchoolId, target.schoolId].filter((s): s is string => Boolean(s)))
+    );
+    let sheetSynced = false;
+    let sheetSyncWarning: string | undefined;
+    if (affectedSchools.length > 0) {
+      const syncRes = await syncOperatorsToGoogleSheet(affectedSchools);
+      sheetSynced = syncRes.synced;
+      sheetSyncWarning = syncRes.warning;
+    }
+
+    res.json({ operator: sanitizeUser(target), sheetSynced, sheetSyncWarning });
   });
 
   app.post(
     '/api/users/:id/reset-password',
     requireAuth,
     requireAdmin,
-    (req: AuthedRequest, res) => {
+    async (req: AuthedRequest, res) => {
       const target = db.operators.find((o) => o.id === req.params.id);
       if (!target) {
         res.status(404).json({ error: 'Pengguna operator tidak ditemukan.' });
@@ -1089,11 +1221,19 @@ export async function startServer() {
         }
       }
       saveDb(db);
-      res.json({ ok: true });
+
+      let sheetSynced = false;
+      let sheetSyncWarning: string | undefined;
+      if (target.peran !== 'admin_dinas' && target.schoolId) {
+        const syncRes = await syncOperatorsToGoogleSheet([target.schoolId]);
+        sheetSynced = syncRes.synced;
+        sheetSyncWarning = syncRes.warning;
+      }
+      res.json({ ok: true, sheetSynced, sheetSyncWarning });
     }
   );
 
-  app.delete('/api/users/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.delete('/api/users/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const idx = db.operators.findIndex((o) => o.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Pengguna operator tidak ditemukan.' });
@@ -1118,6 +1258,9 @@ export async function startServer() {
       if (sess.userId === target.id) sessions.delete(tok);
     }
     saveDb(db);
+    if (target.peran !== 'admin_dinas' && target.schoolId) {
+      await syncOperatorsToGoogleSheet([target.schoolId]);
+    }
     res.json({ ok: true });
   });
 
@@ -1617,19 +1760,90 @@ export async function startServer() {
 
   function getEffectiveSheetConfig(
     school?: SchoolDataRecord,
-    isAdmin?: boolean
+    _isAdmin?: boolean
   ): SheetSyncConfig {
-    if (school) {
-      if (school.sheetConfig?.webAppUrl) return school.sheetConfig;
-      if (db.sheetConfig?.webAppUrl) return db.sheetConfig;
-      return school.sheetConfig;
-    }
+    if (school?.sheetConfig?.webAppUrl) return school.sheetConfig;
     if (db.sheetConfig?.webAppUrl) return db.sheetConfig;
-    if (isAdmin) {
-      const configuredSchool = getAllSchoolsList().find((s) => Boolean(s.sheetConfig?.webAppUrl));
-      if (configuredSchool) return configuredSchool.sheetConfig;
+    const configuredSchool = getAllSchoolsList().find((s) => Boolean(s.sheetConfig?.webAppUrl));
+    if (configuredSchool) return configuredSchool.sheetConfig;
+    return school?.sheetConfig || db.sheetConfig;
+  }
+
+  async function syncOperatorsToGoogleSheet(targetSchoolIds?: string[]): Promise<{
+    synced: boolean;
+    syncedSchools: number;
+    syncedOperators: number;
+    statusCode?: number;
+    warning?: string;
+  }> {
+    const activeConfig = getEffectiveSheetConfig(undefined, true);
+    if (!activeConfig.webAppUrl) {
+      return {
+        synced: false,
+        syncedSchools: 0,
+        syncedOperators: 0,
+        statusCode: 400,
+        warning: 'URL Google Apps Script belum diatur oleh Admin.',
+      };
     }
-    return db.sheetConfig;
+
+    const schoolIdsToSync =
+      targetSchoolIds && targetSchoolIds.length > 0
+        ? Array.from(new Set(targetSchoolIds.filter(Boolean)))
+        : Array.from(
+            new Set(
+              db.operators
+                .filter((o) => o.peran !== 'admin_dinas' && Boolean(o.schoolId))
+                .map((o) => o.schoolId)
+            )
+          );
+
+    if (schoolIdsToSync.length === 0) {
+      return {
+        synced: true,
+        syncedSchools: 0,
+        syncedOperators: 0,
+      };
+    }
+
+    const schoolsPayload = schoolIdsToSync.map((sid) => {
+      const sch = db.schools[sid];
+      const ops = db.operators
+        .filter((o) => o.peran !== 'admin_dinas' && o.schoolId === sid)
+        .map(serializeOperatorForSheet)
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      return {
+        schoolId: sid,
+        schoolName: sch?.identitas?.namaSekolah || ops[0]?.namaSekolah || sid,
+        operators: ops,
+      };
+    });
+
+    const totalOps = schoolsPayload.reduce((acc, g) => acc + g.operators.length, 0);
+
+    try {
+      await safeAppsScriptFetch(activeConfig.webAppUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sync_operators',
+          schools: schoolsPayload,
+        }),
+      });
+      return {
+        synced: true,
+        syncedSchools: schoolsPayload.length,
+        syncedOperators: totalOps,
+      };
+    } catch (err: any) {
+      return {
+        synced: false,
+        syncedSchools: 0,
+        syncedOperators: 0,
+        statusCode: 502,
+        warning: err?.message || 'Gagal menyinkronkan akun operator ke Google Sheet.',
+      };
+    }
   }
 
   function applyPulledSchoolPayload(
@@ -1785,11 +1999,16 @@ export async function startServer() {
         url.searchParams.set('periode', periode);
 
         const data = await safeAppsScriptFetch(url.toString(), { method: 'GET' });
-        const incomingList: Array<{ schoolId?: string; identitas?: any; report?: any }> = [];
+        const incomingList: Array<{
+          schoolId?: string;
+          identitas?: any;
+          report?: any;
+          operators?: any[];
+        }> = [];
 
         if (Array.isArray(data.schools)) {
           for (const item of data.schools) {
-            if (item && (item.identitas || item.report)) {
+            if (item && (item.identitas || item.report || (Array.isArray(item.operators) && item.operators.length > 0))) {
               incomingList.push(item);
             }
           }
@@ -1798,6 +2017,7 @@ export async function startServer() {
             schoolId: data.schoolId || data.identitas?.schoolId || data.report?.schoolId,
             identitas: data.identitas || data.report?.identitas,
             report: data.report,
+            operators: Array.isArray(data.operators) ? data.operators : [],
           });
         }
 
@@ -1813,7 +2033,22 @@ export async function startServer() {
         for (const item of incomingList) {
           const idObj = item.identitas || item.report?.identitas || null;
           const school = findOrCreatePulledSchool(item.schoolId || '', idObj);
-          applyPulledSchoolPayload(school, periode, idObj, item.report || null);
+          if (idObj || item.report) {
+            applyPulledSchoolPayload(school, periode, idObj, item.report || null);
+          }
+          if (Array.isArray(item.operators) && item.operators.length > 0) {
+            mergeSheetOperatorsIntoLocal(
+              db.operators,
+              item.operators,
+              {
+                schoolId: school.schoolId,
+                jenjang: school.jenjang,
+                npsn: school.identitas.npsn,
+                namaSekolah: school.identitas.namaSekolah,
+              },
+              () => `op-${crypto.randomUUID().slice(0, 8)}`
+            );
+          }
           school.syncLogs.unshift({
             timestamp: nowIso,
             periode,
@@ -1908,6 +2143,19 @@ export async function startServer() {
       }
 
       applyPulledSchoolPayload(school, periode, pulledIdentitas, pulledReport);
+      if (Array.isArray(data.operators) && data.operators.length > 0) {
+        mergeSheetOperatorsIntoLocal(
+          db.operators,
+          data.operators,
+          {
+            schoolId: school.schoolId,
+            jenjang: school.jenjang,
+            npsn: school.identitas.npsn,
+            namaSekolah: school.identitas.namaSekolah,
+          },
+          () => `op-${crypto.randomUUID().slice(0, 8)}`
+        );
+      }
 
       if (data.spreadsheetTitle && typeof data.spreadsheetTitle === 'string') {
         school.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
@@ -2049,8 +2297,9 @@ export async function startServer() {
     };
 
     const scopedOperators = db.operators
-      .filter((o) => o.schoolId === school.schoolId)
-      .map(sanitizeUser);
+      .filter((o) => o.peran !== 'admin_dinas' && o.schoolId === school.schoolId)
+      .map(serializeOperatorForSheet)
+      .filter((x): x is NonNullable<typeof x> => x !== null);
 
     try {
       await safeAppsScriptFetch(activeConfig.webAppUrl, {

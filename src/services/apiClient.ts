@@ -203,6 +203,19 @@ export async function deleteOperator(id: string): Promise<void> {
   await apiFetch(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+export interface SyncOperatorsSheetResponse {
+  ok: boolean;
+  syncedSchools: number;
+  syncedOperators: number;
+  message: string;
+}
+
+export async function syncOperatorsToSheet(): Promise<SyncOperatorsSheetResponse> {
+  return apiFetch<SyncOperatorsSheetResponse>('/api/users/sync-sheet', {
+    method: 'POST',
+  });
+}
+
 export async function createSchool(payload: {
   namaSekolah: string;
   npsn: string;
