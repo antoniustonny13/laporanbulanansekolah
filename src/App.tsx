@@ -418,10 +418,6 @@ export default function App() {
   };
 
   const handlePullFromSheet = async () => {
-    if (scopeMode === 'aggregate') {
-      setWorkspaceError('Pilih satu sekolah terlebih dahulu untuk menarik data Google Sheets.');
-      return;
-    }
     if (!sheetConfig.webAppUrl) {
       setSheetSettingsOpen(true);
       return;
@@ -429,14 +425,29 @@ export default function App() {
     setIsSyncingSheet(true);
     setWorkspaceError(null);
     try {
-      const bundle = await pullFromGoogleSheet(periode, activeSchoolId || undefined);
+      const bundle = await pullFromGoogleSheet(
+        periode,
+        scopeMode === 'aggregate' ? 'ALL' : activeSchoolId || undefined,
+        currentUser?.peran === 'admin_dinas' ? adminJenjang : undefined
+      );
       setReport(bundle.report);
       setMonthlyTrends(bundle.monthlyTrends);
       setAvailablePeriods(bundle.availablePeriods);
       setSyncLogs(bundle.syncLogs);
       setSheetConfig(bundle.sheetConfig);
+      if (currentUser?.peran === 'admin_dinas') {
+        setAllSchools(bundle.schools || []);
+        setFilteredSchools(bundle.filteredSchools || []);
+      }
       setHasUnsavedChanges(false);
-      showToast(`Berhasil menarik data ${formatPeriodeLabel(periode)} dari Google Sheets.`);
+      if (scopeMode === 'aggregate') {
+        const count = bundle.pulledCount ?? bundle.schools?.length ?? 0;
+        showToast(
+          `Berhasil menarik data ${count} sekolah (${formatPeriodeLabel(periode)}) dari Google Sheets.`
+        );
+      } else {
+        showToast(`Berhasil menarik data ${formatPeriodeLabel(periode)} dari Google Sheets.`);
+      }
     } catch (err: any) {
       if (err instanceof SessionExpiredError) {
         handleSessionExpired(err.message);
@@ -789,27 +800,27 @@ export default function App() {
                 <span>{isSaving ? 'Menyimpan...' : 'Simpan'}</span>
               </button>
             )}
+            <button
+              type="button"
+              disabled={isSyncingSheet}
+              onClick={handlePullFromSheet}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">
+                {isAggregateView ? 'Tarik Semua Sheet' : 'Tarik Sheet'}
+              </span>
+            </button>
             {!isAggregateView && (
-              <>
-                <button
-                  type="button"
-                  disabled={isSyncingSheet}
-                  onClick={handlePullFromSheet}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">Tarik Sheet</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isSyncingSheet || !canPushAny}
-                  onClick={handleRequestPush}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
-                >
-                  <UploadCloud className="w-3.5 h-3.5" />
-                  <span>Kirim ke Sheet</span>
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={isSyncingSheet || !canPushAny}
+                onClick={handleRequestPush}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+              >
+                <UploadCloud className="w-3.5 h-3.5" />
+                <span>Kirim ke Sheet</span>
+              </button>
             )}
           </div>
         </header>

@@ -621,8 +621,7 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Sync Status Bar (Single School Mode) */}
-      {!isAggregateView && (
+      {/* Sync Status Bar (Single School & Admin Aggregate Mode) */}
       <div className="bg-white border border-slate-200 rounded-xl p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -692,22 +691,23 @@ export function DashboardView({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              Tarik Data Sheet
+              {isAggregateView ? 'Tarik Data Semua Sekolah' : 'Tarik Data Sheet'}
             </button>
-            <button
-              type="button"
-              onClick={onRequestPush}
-              disabled={isSyncing || !canPush}
-              title={!canPush ? 'Peran Anda tidak memiliki izin mengirim perubahan.' : undefined}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
-            >
-              <UploadCloud className="w-3.5 h-3.5" />
-              Kirim Data ke Sheet
-            </button>
+            {!isAggregateView && (
+              <button
+                type="button"
+                onClick={onRequestPush}
+                disabled={isSyncing || !canPush}
+                title={!canPush ? 'Peran Anda tidak memiliki izin mengirim perubahan.' : undefined}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+              >
+                <UploadCloud className="w-3.5 h-3.5" />
+                Kirim Data ke Sheet
+              </button>
+            )}
           </div>
         </div>
       </div>
-      )}
 
       {/* Charts Row 1 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

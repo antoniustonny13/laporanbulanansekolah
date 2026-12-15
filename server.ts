@@ -355,8 +355,14 @@ function validateAppsScriptUrl(rawUrl: string): URL {
   if (parsed.protocol !== 'https:') {
     throw new Error('URL Google Apps Script wajib menggunakan protokol HTTPS.');
   }
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'accounts.google.com') {
+    throw new Error(
+      'Google Apps Script meminta login Google. Pastikan Web App di-deploy dengan akses "Siapa saja (Anyone)", lalu simpan ulang URL.'
+    );
+  }
   const allowedHosts = new Set(['script.google.com', 'script.googleusercontent.com']);
-  if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
+  if (!allowedHosts.has(host)) {
     throw new Error(
       'Host tidak diizinkan. Gunakan URL resmi https://script.google.com/macros/s/.../exec.'
     );
@@ -381,11 +387,27 @@ function validateSpreadsheetDisplayUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
+function extractAppsScriptHtmlHint(html: string): string {
+  if (/Script function not found:\s*doGet/i.test(html)) {
+    return 'Fungsi doGet belum ada pada Google Apps Script Anda. Salin ulang kode template terbaru ke Code.gs lalu buat Versi Baru pada Deployment Web App.';
+  }
+  if (/Page Not Found|Halaman Tidak Ditemukan|404/i.test(html)) {
+    return 'URL Web App Google Apps Script tidak ditemukan (404). Periksa kembali URL Deployment (/exec) pada Pengaturan Google Sheet.';
+  }
+  if (/ServiceLogin|accounts\.google\.com|Sign in/i.test(html)) {
+    return 'Google Apps Script meminta login Google. Pastikan Web App di-deploy dengan akses "Siapa saja (Anyone)".';
+  }
+  if (/Exception:|TypeError:|ReferenceError:|SyntaxError:/i.test(html)) {
+    return 'Terjadi galat pada kode Google Apps Script. Pastikan seluruh isi Code.gs sudah diperbarui dari template terbaru dan di-deploy sebagai Versi Baru.';
+  }
+  return 'Respons dari Google Apps Script bukan JSON yang valid. Pastikan Web App di-deploy dengan akses "Siapa saja (Anyone)" dan kode Code.gs sudah diperbarui.';
+}
+
 // Safe fetch following Google Apps Script 302 redirects ONLY to allowlisted Google hosts
 async function safeAppsScriptFetch(targetUrl: string, init: RequestInit): Promise<any> {
-  const currentUrl = validateAppsScriptUrl(targetUrl).toString();
+  let currentUrl = validateAppsScriptUrl(targetUrl).toString();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const timeout = setTimeout(() => controller.abort(), 30000);
 
   try {
     let res = await fetch(currentUrl, {
@@ -395,10 +417,12 @@ async function safeAppsScriptFetch(targetUrl: string, init: RequestInit): Promis
     });
 
     let hops = 0;
-    while (res.status >= 300 && res.status < 400 && hops < 4) {
+    while (res.status >= 300 && res.status < 400 && hops < 6) {
       const loc = res.headers.get('location');
       if (!loc) break;
-      const nextUrl = validateAppsScriptUrl(loc).toString();
+      const resolvedLoc = new URL(loc, currentUrl).toString();
+      const nextUrl = validateAppsScriptUrl(resolvedLoc).toString();
+      currentUrl = nextUrl;
       res = await fetch(nextUrl, {
         method: 'GET',
         redirect: 'manual',
@@ -407,20 +431,29 @@ async function safeAppsScriptFetch(targetUrl: string, init: RequestInit): Promis
       hops += 1;
     }
 
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error('Terlalu banyak pengalihan (redirect) dari Google Apps Script.');
+    }
+
     const text = await res.text();
     let json: any = null;
     try {
       json = text ? JSON.parse(text) : {};
     } catch {
-      throw new Error(
-        'Respons dari Google Apps Script bukan JSON yang valid. Pastikan Web App di-deploy dengan akses "Anyone" dan kode Apps Script sudah sesuai template.'
-      );
+      throw new Error(extractAppsScriptHtmlHint(text));
     }
 
     if (!res.ok || json?.ok === false) {
       throw new Error(json?.error || `Sinkronisasi Google Sheets gagal (HTTP ${res.status}).`);
     }
     return json;
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error(
+        'Koneksi ke Google Apps Script terlalu lama (timeout 30 detik). Silakan coba tarik/kirim ulang beberapa saat lagi.'
+      );
+    }
+    throw err;
   } finally {
     clearTimeout(timeout);
   }
@@ -965,7 +998,7 @@ export async function startServer() {
         monthlyTrends: agg.monthlyTrends,
         availablePeriods: agg.availablePeriods,
         syncLogs: agg.syncLogs,
-        sheetConfig: db.sheetConfig,
+        sheetConfig: getEffectiveSheetConfig(undefined, isAdmin),
         scopeMode: 'aggregate',
         activeSchoolId: 'ALL',
         activeJenjang: scope.jenjangFilter,
@@ -1007,7 +1040,7 @@ export async function startServer() {
       monthlyTrends: computeSchoolTrends([school]),
       availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
       syncLogs: school.syncLogs.slice(0, 40),
-      sheetConfig: school.sheetConfig,
+      sheetConfig: getEffectiveSheetConfig(school, isAdmin),
       scopeMode: 'single',
       activeSchoolId: school.schoolId,
       activeJenjang: isAdmin ? scope.jenjangFilter : (school.jenjang as JenjangFilter),
@@ -1341,6 +1374,9 @@ export async function startServer() {
             namaSekolah: req.currentUser!.namaSekolah,
           });
         school.sheetConfig = nextCfg;
+        if (req.currentUser!.peran === 'admin_dinas' && !db.sheetConfig.webAppUrl && nextCfg.webAppUrl) {
+          db.sheetConfig = { ...nextCfg };
+        }
       } else {
         db.sheetConfig = nextCfg;
       }
@@ -1350,6 +1386,137 @@ export async function startServer() {
       res.status(400).json({ error: err?.message || 'Konfigurasi Google Sheet tidak valid.' });
     }
   });
+
+  function getEffectiveSheetConfig(
+    school?: SchoolDataRecord,
+    isAdmin?: boolean
+  ): SheetSyncConfig {
+    if (school) {
+      if (school.sheetConfig?.webAppUrl) return school.sheetConfig;
+      if (db.sheetConfig?.webAppUrl) return db.sheetConfig;
+      return school.sheetConfig;
+    }
+    if (db.sheetConfig?.webAppUrl) return db.sheetConfig;
+    if (isAdmin) {
+      const configuredSchool = getAllSchoolsList().find((s) => Boolean(s.sheetConfig?.webAppUrl));
+      if (configuredSchool) return configuredSchool.sheetConfig;
+    }
+    return db.sheetConfig;
+  }
+
+  function applyPulledSchoolPayload(
+    school: SchoolDataRecord,
+    periode: string,
+    pulledIdentitas: any,
+    pulledReport: any
+  ): void {
+    const existingIdentitas = school.identitas;
+    if (pulledIdentitas && typeof pulledIdentitas === 'object') {
+      const mergedIdentitas: IdentitasSekolah = {
+        ...createEmptyIdentitas({ schoolId: school.schoolId, jenjang: school.jenjang }),
+        ...existingIdentitas,
+        ...pulledIdentitas,
+        schoolId: school.schoolId,
+        jenjang: normalizeJenjang(
+          pulledIdentitas.jenjang || school.jenjang,
+          pulledIdentitas.namaSekolah || existingIdentitas.namaSekolah
+        ),
+        logoPemdaUrl:
+          typeof pulledIdentitas.logoPemdaUrl === 'string' && pulledIdentitas.logoPemdaUrl.trim() !== ''
+            ? pulledIdentitas.logoPemdaUrl.trim()
+            : existingIdentitas.logoPemdaUrl || '',
+        logoUrl:
+          typeof pulledIdentitas.logoUrl === 'string' && pulledIdentitas.logoUrl.trim() !== ''
+            ? pulledIdentitas.logoUrl.trim()
+            : existingIdentitas.logoUrl || '',
+      };
+      school.identitas = mergedIdentitas;
+      school.jenjang = mergedIdentitas.jenjang || school.jenjang;
+    }
+
+    if (pulledReport && typeof pulledReport === 'object') {
+      const base = createEmptyReport(periode, {
+        schoolId: school.schoolId,
+        jenjang: school.jenjang,
+        namaSekolah: school.identitas.namaSekolah,
+        npsn: school.identitas.npsn,
+        namaKepalaSekolah: school.identitas.namaKepalaSekolah,
+        nipKepalaSekolah: school.identitas.nipKepalaSekolah,
+        namaOperator: school.identitas.namaOperator,
+        nipOperator: school.identitas.nipOperator,
+        logoPemdaUrl: school.identitas.logoPemdaUrl,
+        logoUrl: school.identitas.logoUrl,
+      });
+      const existingPeriodReport = school.reportsByPeriode[periode];
+      school.reportsByPeriode[periode] = {
+        periode,
+        schoolId: school.schoolId,
+        jenjang: school.jenjang,
+        siswaTingkat: Array.isArray(pulledReport.siswaTingkat)
+          ? pulledReport.siswaTingkat
+          : base.siswaTingkat,
+        siswaAgama: Array.isArray(pulledReport.siswaAgama)
+          ? pulledReport.siswaAgama
+          : base.siswaAgama,
+        siswaOap: Array.isArray(pulledReport.siswaOap)
+          ? pulledReport.siswaOap
+          : base.siswaOap,
+        siswaDoMengulang: Array.isArray(pulledReport.siswaDoMengulang)
+          ? pulledReport.siswaDoMengulang
+          : base.siswaDoMengulang,
+        guru: Array.isArray(pulledReport.guru) ? pulledReport.guru : base.guru,
+        tendik: Array.isArray(pulledReport.tendik) ? pulledReport.tendik : base.tendik,
+        saprasRuangan: Array.isArray(pulledReport.saprasRuangan)
+          ? pulledReport.saprasRuangan
+          : base.saprasRuangan,
+        saprasSarana: Array.isArray(pulledReport.saprasSarana)
+          ? pulledReport.saprasSarana
+          : base.saprasSarana,
+        suratPengantar: pulledReport.suratPengantar
+          ? {
+              ...base.suratPengantar,
+              ...(existingPeriodReport?.suratPengantar || {}),
+              ...pulledReport.suratPengantar,
+              isiPembuka:
+                pulledReport.suratPengantar.isiPembuka ||
+                existingPeriodReport?.suratPengantar?.isiPembuka ||
+                base.suratPengantar.isiPembuka,
+              isiPenutup:
+                pulledReport.suratPengantar.isiPenutup ||
+                existingPeriodReport?.suratPengantar?.isiPenutup ||
+                base.suratPengantar.isiPenutup,
+            }
+          : existingPeriodReport?.suratPengantar || base.suratPengantar,
+      };
+    }
+  }
+
+  function findOrCreatePulledSchool(rawSchoolId: string, pulledIdentitas: any): SchoolDataRecord {
+    const cleanId = String(rawSchoolId || pulledIdentitas?.schoolId || '').trim().toLowerCase();
+    const cleanNpsn = String(pulledIdentitas?.npsn || '').replace(/[^a-zA-Z0-9]/g, '').trim();
+    const namaSekolah = String(pulledIdentitas?.namaSekolah || '').trim();
+
+    if (cleanId && db.schools[cleanId]) {
+      return db.schools[cleanId];
+    }
+    if (cleanNpsn) {
+      const byNpsn = getAllSchoolsList().find(
+        (s) => String(s.identitas.npsn || '').replace(/[^a-zA-Z0-9]/g, '').trim() === cleanNpsn
+      );
+      if (byNpsn) return byNpsn;
+    }
+    const targetSchoolId = deriveSchoolId({
+      schoolId: cleanId || undefined,
+      npsn: cleanNpsn || undefined,
+      namaSekolah: namaSekolah || undefined,
+    });
+    return ensureSchoolRecord(db, {
+      schoolId: targetSchoolId,
+      jenjang: normalizeJenjang(pulledIdentitas?.jenjang, namaSekolah),
+      npsn: cleanNpsn,
+      namaSekolah: namaSekolah || targetSchoolId,
+    });
+  }
 
   app.post('/api/sheets/pull', requireAuth, async (req: AuthedRequest, res) => {
     const periode = String(req.body?.periode || '');
@@ -1363,17 +1530,111 @@ export async function startServer() {
       scope = resolveAuthorizedSchoolScope(
         req.currentUser!,
         String(req.body?.schoolId || ''),
-        ''
+        String(req.body?.jenjang || '')
       );
     } catch (err: any) {
       res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
       return;
     }
 
-    if (scope.mode !== 'single') {
-      res.status(400).json({
-        error: 'Pilih salah satu satuan pendidikan terlebih dahulu untuk menarik data dari Google Sheets.',
-      });
+    const isAdmin = req.currentUser!.peran === 'admin_dinas';
+
+    // Admin Dinas aggregate mode: pull ALL schools from shared Google Sheet
+    if (scope.mode === 'aggregate') {
+      const activeConfig = getEffectiveSheetConfig(undefined, isAdmin);
+      if (!activeConfig.webAppUrl) {
+        res.status(400).json({
+          error: 'URL Google Apps Script belum diatur. Buka Pengaturan Google Sheet terlebih dahulu.',
+        });
+        return;
+      }
+
+      try {
+        const url = new URL(validateAppsScriptUrl(activeConfig.webAppUrl).toString());
+        url.searchParams.set('action', 'pull');
+        url.searchParams.set('mode', 'all');
+        url.searchParams.set('schoolId', 'ALL');
+        url.searchParams.set('periode', periode);
+
+        const data = await safeAppsScriptFetch(url.toString(), { method: 'GET' });
+        const incomingList: Array<{ schoolId?: string; identitas?: any; report?: any }> = [];
+
+        if (Array.isArray(data.schools)) {
+          for (const item of data.schools) {
+            if (item && (item.identitas || item.report)) {
+              incomingList.push(item);
+            }
+          }
+        } else if (data.identitas || data.report) {
+          incomingList.push({
+            schoolId: data.schoolId || data.identitas?.schoolId || data.report?.schoolId,
+            identitas: data.identitas || data.report?.identitas,
+            report: data.report,
+          });
+        }
+
+        if (incomingList.length === 0) {
+          res.status(404).json({
+            error: `Belum ada data satuan pendidikan pada periode ${formatPeriodeLabel(periode)} di Google Sheets. Pastikan sekolah sudah mengirim data atau perbarui kode Code.gs Anda.`,
+          });
+          return;
+        }
+
+        let pulledCount = 0;
+        const nowIso = new Date().toISOString();
+        for (const item of incomingList) {
+          const idObj = item.identitas || item.report?.identitas || null;
+          const school = findOrCreatePulledSchool(item.schoolId || '', idObj);
+          applyPulledSchoolPayload(school, periode, idObj, item.report || null);
+          school.syncLogs.unshift({
+            timestamp: nowIso,
+            periode,
+            aksi: 'TARIK',
+            operatorEmail: `${req.currentUser!.nama} (@${req.currentUser!.username})`,
+            operatorPeran: req.currentUser!.peran,
+            ringkasan: `Tarik data periode ${formatPeriodeLabel(periode)} dari Google Sheets`,
+            schoolId: school.schoolId,
+            schoolName: school.identitas.namaSekolah || school.schoolId,
+          });
+          school.syncLogs = school.syncLogs.slice(0, 100);
+          school.updatedAt = nowIso;
+          pulledCount += 1;
+        }
+
+        if (data.spreadsheetTitle && typeof data.spreadsheetTitle === 'string') {
+          db.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
+        }
+        if (data.spreadsheetUrl && typeof data.spreadsheetUrl === 'string') {
+          try {
+            db.sheetConfig.spreadsheetUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
+          } catch {
+            // ignore non-standard url
+          }
+        }
+        if (!db.sheetConfig.webAppUrl && activeConfig.webAppUrl) {
+          db.sheetConfig.webAppUrl = activeConfig.webAppUrl;
+        }
+        saveDb(db);
+
+        const agg = aggregateSchoolReports(getAllSchoolsList(), periode, scope.jenjangFilter);
+        res.json({
+          report: agg.report,
+          monthlyTrends: agg.monthlyTrends,
+          availablePeriods: agg.availablePeriods,
+          syncLogs: agg.syncLogs,
+          sheetConfig: getEffectiveSheetConfig(undefined, isAdmin),
+          scopeMode: 'aggregate',
+          activeSchoolId: 'ALL',
+          activeJenjang: scope.jenjangFilter,
+          schools: agg.allSummaries,
+          filteredSchools: agg.filteredSummaries,
+          pulledCount,
+        });
+      } catch (err: any) {
+        res.status(502).json({
+          error: err?.message || 'Gagal menarik data dari Google Sheets.',
+        });
+      }
       return;
     }
 
@@ -1383,7 +1644,7 @@ export async function startServer() {
       return;
     }
 
-    const activeConfig = school.sheetConfig.webAppUrl ? school.sheetConfig : db.sheetConfig;
+    const activeConfig = getEffectiveSheetConfig(school, isAdmin);
     if (!activeConfig.webAppUrl) {
       res.status(400).json({
         error: 'URL Google Apps Script belum diatur. Buka Pengaturan Google Sheet terlebih dahulu.',
@@ -1396,59 +1657,36 @@ export async function startServer() {
       url.searchParams.set('action', 'pull');
       url.searchParams.set('periode', periode);
       url.searchParams.set('schoolId', school.schoolId);
+      if (school.identitas.npsn) {
+        url.searchParams.set('npsn', school.identitas.npsn);
+      }
 
       const data = await safeAppsScriptFetch(url.toString(), { method: 'GET' });
+      const pulledIdentitas = data.identitas && typeof data.identitas === 'object' ? data.identitas : null;
+      const pulledReport = data.report && typeof data.report === 'object' ? data.report : null;
 
-      if (data.identitas && typeof data.identitas === 'object') {
-        school.identitas = {
-          ...createEmptyIdentitas({ schoolId: school.schoolId, jenjang: school.jenjang }),
-          ...data.identitas,
-          schoolId: school.schoolId,
-          jenjang: normalizeJenjang(
-            data.identitas.jenjang || school.jenjang,
-            data.identitas.namaSekolah
-          ),
-        };
-        school.jenjang = school.identitas.jenjang || school.jenjang;
-      }
-      if (data.report && typeof data.report === 'object') {
-        const base = createEmptyReport(periode, {
-          schoolId: school.schoolId,
-          jenjang: school.jenjang,
+      if (data.found === false || (!pulledIdentitas && !pulledReport)) {
+        res.status(404).json({
+          error: `Data untuk ${school.identitas.namaSekolah || school.schoolId} pada periode ${formatPeriodeLabel(periode)} belum ditemukan di Google Sheets. Pastikan periode sesuai dan data sudah dikirim atau diisi pada tab Google Sheets.`,
         });
-        school.reportsByPeriode[periode] = {
-          periode,
-          schoolId: school.schoolId,
-          jenjang: school.jenjang,
-          siswaTingkat: Array.isArray(data.report.siswaTingkat)
-            ? data.report.siswaTingkat
-            : base.siswaTingkat,
-          siswaAgama: Array.isArray(data.report.siswaAgama)
-            ? data.report.siswaAgama
-            : base.siswaAgama,
-          siswaOap: Array.isArray(data.report.siswaOap) ? data.report.siswaOap : base.siswaOap,
-          siswaDoMengulang: Array.isArray(data.report.siswaDoMengulang)
-            ? data.report.siswaDoMengulang
-            : base.siswaDoMengulang,
-          guru: Array.isArray(data.report.guru) ? data.report.guru : base.guru,
-          tendik: Array.isArray(data.report.tendik) ? data.report.tendik : base.tendik,
-          saprasRuangan: Array.isArray(data.report.saprasRuangan)
-            ? data.report.saprasRuangan
-            : base.saprasRuangan,
-          saprasSarana: Array.isArray(data.report.saprasSarana)
-            ? data.report.saprasSarana
-            : base.saprasSarana,
-          suratPengantar: data.report.suratPengantar
-            ? { ...base.suratPengantar, ...data.report.suratPengantar }
-            : base.suratPengantar,
-        };
+        return;
       }
+
+      applyPulledSchoolPayload(school, periode, pulledIdentitas, pulledReport);
+
       if (data.spreadsheetTitle && typeof data.spreadsheetTitle === 'string') {
         school.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
+        if (!school.sheetConfig.webAppUrl && db.sheetConfig.webAppUrl) {
+          db.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
+        }
       }
       if (data.spreadsheetUrl && typeof data.spreadsheetUrl === 'string') {
         try {
-          school.sheetConfig.spreadsheetUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
+          const validSheetUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
+          school.sheetConfig.spreadsheetUrl = validSheetUrl;
+          if (!school.sheetConfig.webAppUrl && db.sheetConfig.webAppUrl) {
+            db.sheetConfig.spreadsheetUrl = validSheetUrl;
+          }
         } catch {
           // ignore non-standard url
         }
@@ -1460,7 +1698,9 @@ export async function startServer() {
         aksi: 'TARIK',
         operatorEmail: `${req.currentUser!.nama} (@${req.currentUser!.username})`,
         operatorPeran: req.currentUser!.peran,
-        ringkasan: `Tarik data periode ${formatPeriodeLabel(periode)} dari Google Sheets`,
+        ringkasan: pulledReport
+          ? `Tarik data periode ${formatPeriodeLabel(periode)} (Siswa ${school.reportsByPeriode[periode]?.siswaTingkat.length ?? 0} kls · Guru ${school.reportsByPeriode[periode]?.guru.length ?? 0} · Tendik ${school.reportsByPeriode[periode]?.tendik.length ?? 0})`
+          : `Tarik identitas sekolah periode ${formatPeriodeLabel(periode)} dari Google Sheets`,
         schoolId: school.schoolId,
         schoolName: school.identitas.namaSekolah || school.schoolId,
       };
@@ -1469,17 +1709,29 @@ export async function startServer() {
       school.updatedAt = new Date().toISOString();
       saveDb(db);
 
+      const allSummaries = isAdmin
+        ? getAllSchoolsList()
+            .map((s) => buildSchoolSummary(s, periode))
+            .sort((a, b) => a.namaSekolah.localeCompare(b.namaSekolah))
+        : [];
+      const filteredSummaries = isAdmin
+        ? allSummaries.filter(
+            (s) => scope.jenjangFilter === 'ALL' || s.jenjang === scope.jenjangFilter
+          )
+        : [];
+
       res.json({
         report: buildSingleSchoolReport(school, periode, getRegisteredSchoolSignatories(school.schoolId)),
         monthlyTrends: computeSchoolTrends([school]),
         availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
         syncLogs: school.syncLogs.slice(0, 40),
-        sheetConfig: school.sheetConfig,
+        sheetConfig: getEffectiveSheetConfig(school, isAdmin),
         scopeMode: 'single',
         activeSchoolId: school.schoolId,
-        activeJenjang: school.jenjang,
-        schools: [],
-        filteredSchools: [],
+        activeJenjang: isAdmin ? scope.jenjangFilter : (school.jenjang as JenjangFilter),
+        schools: allSummaries,
+        filteredSchools: filteredSummaries,
+        pulledCount: 1,
       });
     } catch (err: any) {
       res.status(502).json({
@@ -1520,7 +1772,7 @@ export async function startServer() {
       return;
     }
 
-    const activeConfig = school.sheetConfig.webAppUrl ? school.sheetConfig : db.sheetConfig;
+    const activeConfig = getEffectiveSheetConfig(school, req.currentUser!.peran === 'admin_dinas');
     if (!activeConfig.webAppUrl) {
       res.status(400).json({
         error: 'URL Google Apps Script belum diatur. Buka Pengaturan Google Sheet terlebih dahulu.',

@@ -191,6 +191,7 @@ export interface ReportBundleResponse {
   activeJenjang: JenjangFilter;
   schools: SchoolSummaryItem[];
   filteredSchools: SchoolSummaryItem[];
+  pulledCount?: number;
 }
 
 export async function getMonthlyReport(
@@ -252,11 +253,12 @@ export async function saveSheetConfig(config: {
 
 export async function pullFromGoogleSheet(
   periode: string,
-  schoolId?: string
+  schoolId?: string,
+  jenjang?: JenjangFilter
 ): Promise<ReportBundleResponse> {
   return apiFetch<ReportBundleResponse>('/api/sheets/pull', {
     method: 'POST',
-    body: JSON.stringify({ periode, schoolId }),
+    body: JSON.stringify({ periode, schoolId, jenjang }),
   });
 }
 
