@@ -902,7 +902,9 @@ export default function App() {
                   onRequestPush={handleRequestPush}
                   onOpenSheetSettings={() => setSheetSettingsOpen(true)}
                   onNavigate={setActiveSection}
-                  onExportFullPdf={() => exportReportPdf(report, 'lengkap')}
+                  onExportFullPdf={() => {
+                    void exportReportPdf(report, 'lengkap');
+                  }}
                   onCopyFromPreviousMonth={handleCopyFromPreviousMonth}
                 />
               )}
@@ -927,7 +929,9 @@ export default function App() {
                       ),
                     }))
                   }
-                  onExportPdf={() => exportReportPdf(report, 'B')}
+                  onExportPdf={() => {
+                    void exportReportPdf(report, 'B');
+                  }}
                 />
               )}
 
@@ -951,7 +955,9 @@ export default function App() {
                   onChangeDoMengulang={(siswaDoMengulang) =>
                     updateReport((prev) => ({ ...prev, siswaDoMengulang }))
                   }
-                  onExportPdf={() => exportReportPdf(report, 'C')}
+                  onExportPdf={() => {
+                    void exportReportPdf(report, 'C');
+                  }}
                 />
               )}
 
@@ -962,7 +968,9 @@ export default function App() {
                   isAggregateView={isAggregateView}
                   onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
                   onChange={(guru) => updateReport((prev) => ({ ...prev, guru }))}
-                  onExportPdf={() => exportReportPdf(report, 'D')}
+                  onExportPdf={() => {
+                    void exportReportPdf(report, 'D');
+                  }}
                 />
               )}
 
@@ -977,7 +985,9 @@ export default function App() {
                   isAggregateView={isAggregateView}
                   onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
                   onChange={(tendik) => updateReport((prev) => ({ ...prev, tendik }))}
-                  onExportPdf={() => exportReportPdf(report, 'E')}
+                  onExportPdf={() => {
+                    void exportReportPdf(report, 'E');
+                  }}
                 />
               )}
 
@@ -995,7 +1005,9 @@ export default function App() {
                   onChangeSarana={(saprasSarana) =>
                     updateReport((prev) => ({ ...prev, saprasSarana }))
                   }
-                  onExportPdf={() => exportReportPdf(report, 'sapras')}
+                  onExportPdf={() => {
+                    void exportReportPdf(report, 'sapras');
+                  }}
                 />
               )}
 
@@ -1011,7 +1023,9 @@ export default function App() {
                   onChange={(suratPengantar) =>
                     updateReport((prev) => ({ ...prev, suratPengantar }))
                   }
-                  onExportPdf={() => exportReportPdf(report, 'surat')}
+                  onExportPdf={() => {
+                    void exportReportPdf(report, 'surat');
+                  }}
                 />
               )}
 

@@ -10,6 +10,8 @@ import {
 } from '../types/report';
 import { TablePagination, useTablePagination } from './TablePagination';
 import { resolveReportSignatories } from '../utils/reportDefaults';
+import { SchoolLogoImage } from './SchoolLogoImage';
+import { normalizeLogoUrl } from '../utils/logoUrl';
 
 interface SuratPengantarViewProps {
   report: MonthlyReportData;
@@ -399,15 +401,51 @@ export function SuratPengantarView({
         {/* Live Institutional Document Preview */}
         <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-8 text-slate-900 space-y-5">
           {/* Kop Surat */}
-          <div className="text-center pb-3 border-b-2 border-slate-900 space-y-0.5">
-            <h3 className="text-base font-bold uppercase tracking-wide">
-              {id.namaSekolah || 'NAMA SATUAN PENDIDIKAN'}
-            </h3>
-            {addressLine && <p className="text-xs text-slate-600">{addressLine}</p>}
-            <p className="text-[11px] text-slate-500 font-mono">
-              NPSN: {id.npsn || '-'} · Status: {id.statusSekolah} · Akreditasi: {id.akreditasi}
-            </p>
-          </div>
+          {(() => {
+            const hasPemda = Boolean(normalizeLogoUrl(id.logoPemdaUrl));
+            const hasSekolah = Boolean(normalizeLogoUrl(id.logoUrl));
+            const hasAnyLogo = hasPemda || hasSekolah;
+            return (
+              <div
+                data-testid="surat-kop-preview"
+                className="pb-3 border-b-2 border-slate-900 flex items-center gap-3"
+              >
+                {hasAnyLogo && (
+                  <div className="w-14 h-14 shrink-0 flex items-center justify-center">
+                    {hasPemda && (
+                      <SchoolLogoImage
+                        logoUrl={id.logoPemdaUrl}
+                        alt="Logo Pemda"
+                        className="max-w-full max-h-full object-contain"
+                        testId="surat-kop-logo-pemda-img"
+                      />
+                    )}
+                  </div>
+                )}
+                <div className="flex-1 text-center space-y-0.5 min-w-0">
+                  <h3 className="text-base font-bold uppercase tracking-wide">
+                    {id.namaSekolah || 'NAMA SATUAN PENDIDIKAN'}
+                  </h3>
+                  {addressLine && <p className="text-xs text-slate-600">{addressLine}</p>}
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    NPSN: {id.npsn || '-'} · Status: {id.statusSekolah} · Akreditasi: {id.akreditasi}
+                  </p>
+                </div>
+                {hasAnyLogo && (
+                  <div className="w-14 h-14 shrink-0 flex items-center justify-center">
+                    {hasSekolah && (
+                      <SchoolLogoImage
+                        logoUrl={id.logoUrl}
+                        alt={`Logo ${id.namaSekolah || 'Sekolah'}`}
+                        className="max-w-full max-h-full object-contain"
+                        testId="surat-kop-logo-sekolah-img"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="flex items-start justify-between gap-4 text-xs">
             <div className="space-y-1">

@@ -270,4 +270,21 @@ export async function pushToGoogleSheet(
   });
 }
 
+// --- Safe School Logo Proxy (for live preview & PDF embedding) ---
+export async function fetchLogoDataUrl(rawUrl: string): Promise<string | null> {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const res = await apiFetch<{ dataUrl: string; mimeType: string }>(
+      `/api/logo-proxy?url=${encodeURIComponent(trimmed)}`
+    );
+    return res.dataUrl || null;
+  } catch {
+    return null;
+  }
+}
+
 export { APPS_SCRIPT_TEMPLATE, buildAppsScriptTemplate } from '../utils/appsScriptTemplate';

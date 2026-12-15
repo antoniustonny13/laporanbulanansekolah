@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FileDown, Lock, Search, Eye, Plus } from 'lucide-react';
+import { FileDown, Image as ImageIcon, Lock, Search, Eye, Plus, X } from 'lucide-react';
 import {
   JENJANG_OPTIONS,
   type IdentitasSekolah,
@@ -8,6 +8,8 @@ import {
   type SchoolSummaryItem,
 } from '../types/report';
 import { TablePagination, useTablePagination } from './TablePagination';
+import { type LogoLoadStatus, SchoolLogoImage } from './SchoolLogoImage';
+import { normalizeLogoUrl } from '../utils/logoUrl';
 
 interface IdentitasSekolahViewProps {
   data: IdentitasSekolah;
@@ -33,6 +35,8 @@ export function IdentitasSekolahView({
   onExportPdf,
 }: IdentitasSekolahViewProps) {
   const [schoolQuery, setSchoolQuery] = useState('');
+  const [logoPemdaStatus, setLogoPemdaStatus] = useState<LogoLoadStatus>('empty');
+  const [logoStatus, setLogoStatus] = useState<LogoLoadStatus>('empty');
 
   const matchingSchools = useMemo(() => {
     const q = schoolQuery.trim().toLowerCase();
@@ -312,6 +316,143 @@ export function IdentitasSekolahView({
                 <option value="C">C (Cukup)</option>
                 <option value="Belum Terakreditasi">Belum Terakreditasi</option>
               </select>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-800">
+                Logo Kop Dokumen (Tampil Seimbang Kiri &amp; Kanan pada Semua Cetakan PDF)
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Mendukung tautan gambar langsung (PNG, JPG, WebP, SVG) maupun tautan berbagi Google Drive (pastikan akses file dibuka untuk umum).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Kiri: Logo Pemda */}
+              <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-2">
+                <label
+                  htmlFor="input-logo-pemda-url"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Link Logo Pemda / Dinas <span className="text-slate-500 font-normal">(Posisi Kiri)</span>
+                </label>
+                <div className="flex items-center gap-3">
+                  <div
+                    data-testid="identitas-logo-pemda-preview-box"
+                    className="w-14 h-14 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0 p-1.5"
+                  >
+                    {normalizeLogoUrl(data.logoPemdaUrl) && logoPemdaStatus !== 'error' ? (
+                      <SchoolLogoImage
+                        logoUrl={data.logoPemdaUrl}
+                        alt="Logo Pemda / Dinas"
+                        className="w-full h-full object-contain"
+                        testId="identitas-logo-pemda-preview-img"
+                        onStatusChange={setLogoPemdaStatus}
+                      />
+                    ) : (
+                      <ImageIcon className="w-5 h-5 text-slate-300" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="input-logo-pemda-url"
+                        data-testid="input-logo-pemda-url"
+                        type="text"
+                        disabled={!canEdit}
+                        value={data.logoPemdaUrl || ''}
+                        onChange={(e) => setField('logoPemdaUrl', e.target.value)}
+                        placeholder="https://.../logo-pemda.png atau link Google Drive"
+                        className={`${inputClass} font-mono text-xs`}
+                      />
+                      {canEdit && data.logoPemdaUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setField('logoPemdaUrl', '')}
+                          title="Hapus tautan logo Pemda"
+                          className="p-2 text-slate-500 hover:text-rose-700 hover:bg-rose-50 bg-white border border-slate-300 rounded-lg transition-colors shrink-0 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {Boolean(data.logoPemdaUrl?.trim()) && !normalizeLogoUrl(data.logoPemdaUrl) && (
+                      <p className="text-[11px] font-medium text-amber-700">
+                        Format tautan belum valid. Gunakan alamat https:// atau link Google Drive.
+                      </p>
+                    )}
+                    {Boolean(normalizeLogoUrl(data.logoPemdaUrl)) && logoPemdaStatus === 'error' && (
+                      <p className="text-[11px] font-medium text-rose-700">
+                        Logo Pemda gagal dimuat. Periksa kembali URL atau izin akses publik berkas.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Kanan: Logo Sekolah */}
+              <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-2">
+                <label
+                  htmlFor="input-logo-url"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Link Logo Sekolah <span className="text-slate-500 font-normal">(Posisi Kanan)</span>
+                </label>
+                <div className="flex items-center gap-3">
+                  <div
+                    data-testid="identitas-logo-preview-box"
+                    className="w-14 h-14 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0 p-1.5"
+                  >
+                    {normalizeLogoUrl(data.logoUrl) && logoStatus !== 'error' ? (
+                      <SchoolLogoImage
+                        logoUrl={data.logoUrl}
+                        alt={`Logo ${data.namaSekolah || 'Sekolah'}`}
+                        className="w-full h-full object-contain"
+                        testId="identitas-logo-preview-img"
+                        onStatusChange={setLogoStatus}
+                      />
+                    ) : (
+                      <ImageIcon className="w-5 h-5 text-slate-300" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="input-logo-url"
+                        data-testid="input-logo-url"
+                        type="text"
+                        disabled={!canEdit}
+                        value={data.logoUrl || ''}
+                        onChange={(e) => setField('logoUrl', e.target.value)}
+                        placeholder="https://.../logo-sekolah.png atau link Google Drive"
+                        className={`${inputClass} font-mono text-xs`}
+                      />
+                      {canEdit && data.logoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setField('logoUrl', '')}
+                          title="Hapus tautan logo sekolah"
+                          className="p-2 text-slate-500 hover:text-rose-700 hover:bg-rose-50 bg-white border border-slate-300 rounded-lg transition-colors shrink-0 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {Boolean(data.logoUrl?.trim()) && !normalizeLogoUrl(data.logoUrl) && (
+                      <p className="text-[11px] font-medium text-amber-700">
+                        Format tautan belum valid. Gunakan alamat https:// atau link Google Drive.
+                      </p>
+                    )}
+                    {Boolean(normalizeLogoUrl(data.logoUrl)) && logoStatus === 'error' && (
+                      <p className="text-[11px] font-medium text-rose-700">
+                        Logo sekolah gagal dimuat. Periksa kembali URL atau izin akses publik berkas.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>

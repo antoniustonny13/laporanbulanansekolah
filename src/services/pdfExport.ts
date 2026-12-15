@@ -7,6 +7,8 @@ import {
 } from '../types/report';
 import { formatNullableCell, toNum } from '../utils/numericInput';
 import { resolveReportSignatories } from '../utils/reportDefaults';
+import { computeLogoFitBox, normalizeLogoUrl } from '../utils/logoUrl';
+import { fetchLogoDataUrl } from './apiClient';
 
 export type ExportSectionKey =
   | 'lengkap'
@@ -18,10 +20,107 @@ export type ExportSectionKey =
   | 'sapras'
   | 'surat';
 
+interface PdfLogoAsset {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+interface PdfKopLogos {
+  pemda: PdfLogoAsset | null;
+  sekolah: PdfLogoAsset | null;
+}
+
+const pdfLogoCache = new Map<string, PdfLogoAsset>();
+
+function rasterizeImageToPng(src: string): Promise<PdfLogoAsset | null> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      resolve(null);
+      return;
+    }
+
+    const img = new Image();
+    let settled = false;
+    const finish = (asset: PdfLogoAsset | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(asset);
+    };
+
+    const timer = window.setTimeout(() => finish(null), 8000);
+
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || img.width || 240;
+        const natH = img.naturalHeight || img.height || 240;
+        const maxSide = 320;
+        const scale = Math.min(1, maxSide / Math.max(natW, natH));
+        const targetW = Math.max(1, Math.round(natW * scale));
+        const targetH = Math.max(1, Math.round(natH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish(null);
+          return;
+        }
+        ctx.clearRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const pngDataUrl = canvas.toDataURL('image/png');
+        finish({ dataUrl: pngDataUrl, width: natW, height: natH });
+      } catch {
+        finish(null);
+      }
+    };
+
+    img.onerror = () => finish(null);
+    img.src = src;
+  });
+}
+
+async function loadPdfLogoAsset(logoUrl?: string): Promise<PdfLogoAsset | null> {
+  const normalized = normalizeLogoUrl(logoUrl);
+  if (!normalized) return null;
+
+  const cached = pdfLogoCache.get(normalized);
+  if (cached) return cached;
+
+  let asset: PdfLogoAsset | null = null;
+  if (normalized.startsWith('data:image/')) {
+    asset = await rasterizeImageToPng(normalized);
+  } else {
+    const proxiedDataUrl = await fetchLogoDataUrl(normalized);
+    if (proxiedDataUrl) {
+      asset = await rasterizeImageToPng(proxiedDataUrl);
+    }
+    if (!asset) {
+      asset = await rasterizeImageToPng(normalized);
+    }
+  }
+
+  if (asset) {
+    if (pdfLogoCache.size >= 20) {
+      const oldestKey = pdfLogoCache.keys().next().value;
+      if (oldestKey) pdfLogoCache.delete(oldestKey);
+    }
+    pdfLogoCache.set(normalized, asset);
+  }
+  return asset;
+}
+
 function addInstitutionalHeader(
   doc: jsPDF,
   report: MonthlyReportData,
-  sectionTitle: string
+  sectionTitle: string,
+  logos?: PdfKopLogos
 ) {
   const pageWidth = doc.internal.pageSize.getWidth();
   const id = report.identitas;
@@ -34,9 +133,15 @@ function addInstitutionalHeader(
     id.kodePos ? `Kode Pos ${id.kodePos}` : '',
   ].filter(Boolean);
 
+  const hasAnyLogo = Boolean(logos?.pemda || logos?.sekolah);
+  const textMaxWidth = hasAnyLogo ? pageWidth - 68 : pageWidth - 28;
+  let textY = 13.5;
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(schoolName, pageWidth / 2, 14, { align: 'center' });
+  const nameLines = doc.splitTextToSize(schoolName, textMaxWidth) as string[];
+  doc.text(nameLines, pageWidth / 2, textY, { align: 'center' });
+  textY += nameLines.length * 4.8;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -48,29 +153,74 @@ function addInstitutionalHeader(
     .filter(Boolean)
     .join('  |  ');
   if (subline) {
-    doc.text(subline, pageWidth / 2, 19, { align: 'center' });
+    doc.text(subline, pageWidth / 2, textY, { align: 'center' });
+    textY += 4.3;
   }
   if (addressParts.length > 0) {
-    doc.text(addressParts.join(', '), pageWidth / 2, 23.5, { align: 'center' });
+    const addrLines = doc.splitTextToSize(addressParts.join(', '), textMaxWidth) as string[];
+    doc.text(addrLines, pageWidth / 2, textY, { align: 'center' });
+    textY += addrLines.length * 3.8;
+  }
+
+  const ruleY = Math.max(26.5, textY + 1.5);
+  const logoBoxSize = 16;
+  const logoTop = Math.max(8, (ruleY - 2 - logoBoxSize) / 2 + 4);
+
+  if (logos?.pemda) {
+    const fit = computeLogoFitBox(logos.pemda.width, logos.pemda.height, logoBoxSize, logoBoxSize);
+    try {
+      doc.addImage(
+        logos.pemda.dataUrl,
+        'PNG',
+        14 + fit.offsetX,
+        logoTop + fit.offsetY,
+        fit.width,
+        fit.height
+      );
+    } catch {
+      // Skip logo drawing if image buffer fails to decode
+    }
+  }
+
+  if (logos?.sekolah) {
+    const fit = computeLogoFitBox(
+      logos.sekolah.width,
+      logos.sekolah.height,
+      logoBoxSize,
+      logoBoxSize
+    );
+    try {
+      doc.addImage(
+        logos.sekolah.dataUrl,
+        'PNG',
+        pageWidth - 14 - logoBoxSize + fit.offsetX,
+        logoTop + fit.offsetY,
+        fit.width,
+        fit.height
+      );
+    } catch {
+      // Skip logo drawing if image buffer fails to decode
+    }
   }
 
   doc.setDrawColor(30, 41, 59);
   doc.setLineWidth(0.6);
-  doc.line(14, 26.5, pageWidth - 14, 26.5);
+  doc.line(14, ruleY, pageWidth - 14, ruleY);
   doc.setLineWidth(0.2);
-  doc.line(14, 27.6, pageWidth - 14, 27.6);
+  doc.line(14, ruleY + 1.1, pageWidth - 14, ruleY + 1.1);
 
+  const titleY = ruleY + 7.5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
-  doc.text(sectionTitle, 14, 34);
+  doc.text(sectionTitle, 14, titleY);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text(`Periode Laporan: ${formatPeriodeLabel(report.periode)}`, pageWidth - 14, 34, {
+  doc.text(`Periode Laporan: ${formatPeriodeLabel(report.periode)}`, pageWidth - 14, titleY, {
     align: 'right',
   });
 
-  return 39;
+  return titleY + 5;
 }
 
 function addSignatureBlock(doc: jsPDF, report: MonthlyReportData, startY: number) {
@@ -112,8 +262,13 @@ function getLastTableY(doc: jsPDF, fallback: number): number {
   return (doc as any).lastAutoTable?.finalY ?? fallback;
 }
 
-function renderSectionA(doc: jsPDF, report: MonthlyReportData) {
-  let y = addInstitutionalHeader(doc, report, 'BAGIAN A — RINGKASAN EKSEKUTIF LAPORAN BULANAN');
+function renderSectionA(doc: jsPDF, report: MonthlyReportData, logos?: PdfKopLogos) {
+  let y = addInstitutionalHeader(
+    doc,
+    report,
+    'BAGIAN A — RINGKASAN EKSEKUTIF LAPORAN BULANAN',
+    logos
+  );
 
   const siswaSummary = report.siswaTingkat.reduce(
     (acc, r) => {
@@ -165,8 +320,8 @@ function renderSectionA(doc: jsPDF, report: MonthlyReportData) {
   addSignatureBlock(doc, report, y);
 }
 
-function renderSectionB(doc: jsPDF, report: MonthlyReportData) {
-  let y = addInstitutionalHeader(doc, report, 'BAGIAN B — IDENTITAS SATUAN PENDIDIKAN');
+function renderSectionB(doc: jsPDF, report: MonthlyReportData, logos?: PdfKopLogos) {
+  let y = addInstitutionalHeader(doc, report, 'BAGIAN B — IDENTITAS SATUAN PENDIDIKAN', logos);
   const id = report.identitas;
 
   const sig = resolveReportSignatories(report);
@@ -221,8 +376,8 @@ function renderSectionB(doc: jsPDF, report: MonthlyReportData) {
   addSignatureBlock(doc, report, y);
 }
 
-function renderSectionC(doc: jsPDF, report: MonthlyReportData) {
-  let y = addInstitutionalHeader(doc, report, 'BAGIAN C — KEADAAN SISWA');
+function renderSectionC(doc: jsPDF, report: MonthlyReportData, logos?: PdfKopLogos) {
+  let y = addInstitutionalHeader(doc, report, 'BAGIAN C — KEADAAN SISWA', logos);
 
   // C1. Tingkat / Kelas
   doc.setFont('helvetica', 'bold');
@@ -404,8 +559,8 @@ function renderSectionC(doc: jsPDF, report: MonthlyReportData) {
   addSignatureBlock(doc, report, getLastTableY(doc, y + 30));
 }
 
-function renderSectionD(doc: jsPDF, report: MonthlyReportData) {
-  const y = addInstitutionalHeader(doc, report, 'BAGIAN D — KEADAAN GURU');
+function renderSectionD(doc: jsPDF, report: MonthlyReportData, logos?: PdfKopLogos) {
+  const y = addInstitutionalHeader(doc, report, 'BAGIAN D — KEADAAN GURU', logos);
 
   const body = report.guru.map((g, idx) => [
     idx + 1,
@@ -440,8 +595,13 @@ function renderSectionD(doc: jsPDF, report: MonthlyReportData) {
   addSignatureBlock(doc, report, getLastTableY(doc, y + 40));
 }
 
-function renderSectionE(doc: jsPDF, report: MonthlyReportData) {
-  const y = addInstitutionalHeader(doc, report, 'BAGIAN E — KEADAAN TENAGA KEPENDIDIKAN (TENDIK)');
+function renderSectionE(doc: jsPDF, report: MonthlyReportData, logos?: PdfKopLogos) {
+  const y = addInstitutionalHeader(
+    doc,
+    report,
+    'BAGIAN E — KEADAAN TENAGA KEPENDIDIKAN (TENDIK)',
+    logos
+  );
 
   const body = report.tendik.map((t, idx) => [
     idx + 1,
@@ -473,8 +633,8 @@ function renderSectionE(doc: jsPDF, report: MonthlyReportData) {
   addSignatureBlock(doc, report, getLastTableY(doc, y + 40));
 }
 
-function renderSectionSapras(doc: jsPDF, report: MonthlyReportData) {
-  let y = addInstitutionalHeader(doc, report, 'KEADAAN SARANA DAN PRASARANA (SARPRAS)');
+function renderSectionSapras(doc: jsPDF, report: MonthlyReportData, logos?: PdfKopLogos) {
+  let y = addInstitutionalHeader(doc, report, 'KEADAAN SARANA DAN PRASARANA (SARPRAS)', logos);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
@@ -529,17 +689,24 @@ function renderSectionSapras(doc: jsPDF, report: MonthlyReportData) {
   addSignatureBlock(doc, report, getLastTableY(doc, y + 30));
 }
 
-function renderSuratPengantar(doc: jsPDF, report: MonthlyReportData) {
+function renderSuratPengantar(doc: jsPDF, report: MonthlyReportData, logos?: PdfKopLogos) {
   const pageWidth = doc.internal.pageSize.getWidth();
   const id = report.identitas;
   const sp = report.suratPengantar;
 
   // Official Kop Surat
+  const hasAnyLogo = Boolean(logos?.pemda || logos?.sekolah);
+  const textMaxWidth = hasAnyLogo ? pageWidth - 80 : pageWidth - 36;
+  let kopY = 17.5;
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text((id.namaSekolah || 'NAMA SATUAN PENDIDIKAN').toUpperCase(), pageWidth / 2, 18, {
-    align: 'center',
-  });
+  const titleLines = doc.splitTextToSize(
+    (id.namaSekolah || 'NAMA SATUAN PENDIDIKAN').toUpperCase(),
+    textMaxWidth
+  ) as string[];
+  doc.text(titleLines, pageWidth / 2, kopY, { align: 'center' });
+  kopY += titleLines.length * 5.2;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -554,22 +721,66 @@ function renderSuratPengantar(doc: jsPDF, report: MonthlyReportData) {
     .filter(Boolean)
     .join(', ');
   if (addr) {
-    doc.text(addr, pageWidth / 2, 23.5, { align: 'center' });
+    const addrLines = doc.splitTextToSize(addr, textMaxWidth) as string[];
+    doc.text(addrLines, pageWidth / 2, kopY, { align: 'center' });
+    kopY += addrLines.length * 4.2;
   }
   doc.text(
     `NPSN: ${id.npsn || '-'}  |  Status: ${id.statusSekolah}  |  Akreditasi: ${id.akreditasi}`,
     pageWidth / 2,
-    28.5,
+    kopY,
     { align: 'center' }
   );
+  kopY += 4;
+
+  const ruleY = Math.max(32, kopY);
+  const logoBoxSize = 18;
+  const logoTop = Math.max(11, (ruleY - 2 - logoBoxSize) / 2 + 4.5);
+
+  if (logos?.pemda) {
+    const fit = computeLogoFitBox(logos.pemda.width, logos.pemda.height, logoBoxSize, logoBoxSize);
+    try {
+      doc.addImage(
+        logos.pemda.dataUrl,
+        'PNG',
+        18 + fit.offsetX,
+        logoTop + fit.offsetY,
+        fit.width,
+        fit.height
+      );
+    } catch {
+      // Skip logo drawing if image buffer fails to decode
+    }
+  }
+
+  if (logos?.sekolah) {
+    const fit = computeLogoFitBox(
+      logos.sekolah.width,
+      logos.sekolah.height,
+      logoBoxSize,
+      logoBoxSize
+    );
+    try {
+      doc.addImage(
+        logos.sekolah.dataUrl,
+        'PNG',
+        pageWidth - 18 - logoBoxSize + fit.offsetX,
+        logoTop + fit.offsetY,
+        fit.width,
+        fit.height
+      );
+    } catch {
+      // Skip logo drawing if image buffer fails to decode
+    }
+  }
 
   doc.setDrawColor(15, 23, 42);
   doc.setLineWidth(0.8);
-  doc.line(18, 32, pageWidth - 18, 32);
+  doc.line(18, ruleY, pageWidth - 18, ruleY);
   doc.setLineWidth(0.25);
-  doc.line(18, 33.2, pageWidth - 18, 33.2);
+  doc.line(18, ruleY + 1.2, pageWidth - 18, ruleY + 1.2);
 
-  let y = 43;
+  let y = ruleY + 11;
   doc.setFontSize(10);
   if (sp.tempatTanggal) {
     doc.text(sp.tempatTanggal, pageWidth - 18, y, { align: 'right' });
@@ -635,82 +846,90 @@ function renderSuratPengantar(doc: jsPDF, report: MonthlyReportData) {
   doc.text(`NIP. ${sig.nipKepalaSekolah || '-'}`, rightX, y);
 }
 
-export function exportReportPdf(report: MonthlyReportData, section: ExportSectionKey) {
+export async function exportReportPdf(
+  report: MonthlyReportData,
+  section: ExportSectionKey
+): Promise<void> {
   const safeSchool = (report.identitas.namaSekolah || 'Satuan_Pendidikan')
     .replace(/[^a-zA-Z0-9-_ ]/g, '')
     .replace(/\s+/g, '_');
   const fileSuffix = `${safeSchool}_${report.periode}`;
+  const [pemda, sekolah] = await Promise.all([
+    loadPdfLogoAsset(report.identitas.logoPemdaUrl),
+    loadPdfLogoAsset(report.identitas.logoUrl),
+  ]);
+  const logos: PdfKopLogos = { pemda, sekolah };
 
   if (section === 'surat') {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    renderSuratPengantar(doc, report);
+    renderSuratPengantar(doc, report, logos);
     doc.save(`Surat_Pengantar_${fileSuffix}.pdf`);
     return;
   }
 
   if (section === 'A') {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    renderSectionA(doc, report);
+    renderSectionA(doc, report, logos);
     doc.save(`Bagian_A_Ringkasan_${fileSuffix}.pdf`);
     return;
   }
 
   if (section === 'B') {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    renderSectionB(doc, report);
+    renderSectionB(doc, report, logos);
     doc.save(`Bagian_B_Identitas_Sekolah_${fileSuffix}.pdf`);
     return;
   }
 
   if (section === 'C') {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    renderSectionC(doc, report);
+    renderSectionC(doc, report, logos);
     doc.save(`Bagian_C_Keadaan_Siswa_${fileSuffix}.pdf`);
     return;
   }
 
   if (section === 'D') {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    renderSectionD(doc, report);
+    renderSectionD(doc, report, logos);
     doc.save(`Bagian_D_Keadaan_Guru_${fileSuffix}.pdf`);
     return;
   }
 
   if (section === 'E') {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    renderSectionE(doc, report);
+    renderSectionE(doc, report, logos);
     doc.save(`Bagian_E_Keadaan_Tendik_${fileSuffix}.pdf`);
     return;
   }
 
   if (section === 'sapras') {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    renderSectionSapras(doc, report);
+    renderSectionSapras(doc, report, logos);
     doc.save(`Keadaan_Sarpras_${fileSuffix}.pdf`);
     return;
   }
 
   // Paket Lengkap (Surat Pengantar + A + B + C + D + E + Sarpras)
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  renderSuratPengantar(doc, report);
+  renderSuratPengantar(doc, report, logos);
 
   doc.addPage('a4', 'portrait');
-  renderSectionA(doc, report);
+  renderSectionA(doc, report, logos);
 
   doc.addPage('a4', 'portrait');
-  renderSectionB(doc, report);
+  renderSectionB(doc, report, logos);
 
   doc.addPage('a4', 'landscape');
-  renderSectionC(doc, report);
+  renderSectionC(doc, report, logos);
 
   doc.addPage('a4', 'landscape');
-  renderSectionD(doc, report);
+  renderSectionD(doc, report, logos);
 
   doc.addPage('a4', 'landscape');
-  renderSectionE(doc, report);
+  renderSectionE(doc, report, logos);
 
   doc.addPage('a4', 'landscape');
-  renderSectionSapras(doc, report);
+  renderSectionSapras(doc, report, logos);
 
   doc.save(`Laporan_Bulanan_Lengkap_${fileSuffix}.pdf`);
 }

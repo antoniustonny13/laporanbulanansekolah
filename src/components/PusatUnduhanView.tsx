@@ -1,4 +1,5 @@
-import { FileDown, FileSpreadsheet, FileText, Eye } from 'lucide-react';
+import { useState } from 'react';
+import { FileDown, FileSpreadsheet, FileText, Eye, Loader2 } from 'lucide-react';
 import {
   type JenjangFilter,
   type MonthlyReportData,
@@ -8,12 +9,14 @@ import {
 } from '../types/report';
 import { toNum } from '../utils/numericInput';
 import { resolveReportSignatories } from '../utils/reportDefaults';
+import { normalizeLogoUrl } from '../utils/logoUrl';
 import {
   type ExportSectionKey,
   exportReportPdf,
   exportSectionCsv,
 } from '../services/pdfExport';
 import { TablePagination, useTablePagination } from './TablePagination';
+import { SchoolLogoImage } from './SchoolLogoImage';
 
 interface PusatUnduhanViewProps {
   report: MonthlyReportData;
@@ -31,6 +34,7 @@ export function PusatUnduhanView({
   onSelectSchool,
 }: PusatUnduhanViewProps) {
   const schoolPagination = useTablePagination(filteredSchools);
+  const [exportingKey, setExportingKey] = useState<ExportSectionKey | null>(null);
 
   const totalSiswa = report.siswaTingkat.reduce(
     (acc, r) => acc + calcSiswaTingkatTotals(r).akhirTotal,
@@ -38,6 +42,27 @@ export function PusatUnduhanView({
   );
   const totalUnitSarana = report.saprasSarana.reduce((s, r) => s + toNum(r.jumlah), 0);
   const sig = resolveReportSignatories(report);
+  const hasLogoPemda = Boolean(normalizeLogoUrl(report.identitas.logoPemdaUrl));
+  const hasLogoSekolah = Boolean(normalizeLogoUrl(report.identitas.logoUrl));
+  const hasAnyLogo = hasLogoPemda || hasLogoSekolah;
+  const logoStatusLabel =
+    hasLogoPemda && hasLogoSekolah
+      ? 'Logo Pemda (Kiri) & Sekolah (Kanan) aktif'
+      : hasLogoPemda
+        ? 'Logo Pemda (Kiri) aktif'
+        : hasLogoSekolah
+          ? 'Logo Sekolah (Kanan) aktif'
+          : 'Belum diatur di Identitas';
+
+  const handleExportPdf = async (section: ExportSectionKey) => {
+    if (exportingKey) return;
+    setExportingKey(section);
+    try {
+      await exportReportPdf(report, section);
+    } finally {
+      setExportingKey(null);
+    }
+  };
 
   const items: {
     code: string;
@@ -169,17 +194,45 @@ export function PusatUnduhanView({
                     <span className="font-mono text-slate-500"> · NIP. {sig.nipOperator}</span>
                   ) : null}
                 </span>
+                <span aria-hidden="true" className="text-slate-300">|</span>
+                <span className="inline-flex items-center gap-1.5">
+                  {hasLogoPemda && (
+                    <SchoolLogoImage
+                      logoUrl={report.identitas.logoPemdaUrl}
+                      alt="Logo Pemda"
+                      className="w-4 h-4 object-contain"
+                      testId="unduhan-logo-pemda-thumb"
+                    />
+                  )}
+                  {hasLogoSekolah && (
+                    <SchoolLogoImage
+                      logoUrl={report.identitas.logoUrl}
+                      alt="Logo Sekolah"
+                      className="w-4 h-4 object-contain"
+                      testId="unduhan-logo-thumb"
+                    />
+                  )}
+                  Logo Kop:{' '}
+                  <strong className={hasAnyLogo ? 'text-emerald-700' : 'text-slate-500'}>
+                    {logoStatusLabel}
+                  </strong>
+                </span>
               </div>
             )}
           </div>
         </div>
         <button
           type="button"
-          onClick={() => exportReportPdf(report, 'lengkap')}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          disabled={exportingKey !== null}
+          onClick={() => void handleExportPdf('lengkap')}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <FileDown className="w-4 h-4" />
-          Unduh Paket PDF Lengkap
+          {exportingKey === 'lengkap' ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <FileDown className="w-4 h-4" />
+          )}
+          {exportingKey === 'lengkap' ? 'Menyiapkan PDF...' : 'Unduh Paket PDF Lengkap'}
         </button>
       </div>
 
@@ -223,11 +276,16 @@ export function PusatUnduhanView({
                 )}
                 <button
                   type="button"
-                  onClick={() => exportReportPdf(report, item.key)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  disabled={exportingKey !== null}
+                  onClick={() => void handleExportPdf(item.key)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <FileDown className="w-3.5 h-3.5" />
-                  Unduh PDF
+                  {exportingKey === item.key ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5" />
+                  )}
+                  {exportingKey === item.key ? 'Menyiapkan...' : 'Unduh PDF'}
                 </button>
               </div>
             </div>

@@ -76,6 +76,8 @@ export interface IdentitasSekolah {
   nipKepalaSekolah: string;
   namaOperator: string;
   nipOperator: string;
+  logoPemdaUrl: string;
+  logoUrl: string;
 }
 
 export interface RowSchoolMeta {
@@ -314,6 +316,8 @@ export function createEmptyIdentitas(
       | 'nipKepalaSekolah'
       | 'namaOperator'
       | 'nipOperator'
+      | 'logoPemdaUrl'
+      | 'logoUrl'
     >
   >
 ): IdentitasSekolah {
@@ -344,6 +348,8 @@ export function createEmptyIdentitas(
     nipKepalaSekolah: overrides?.nipKepalaSekolah || '',
     namaOperator: overrides?.namaOperator || '',
     nipOperator: overrides?.nipOperator || '',
+    logoPemdaUrl: overrides?.logoPemdaUrl || '',
+    logoUrl: overrides?.logoUrl || '',
   };
 }
 
@@ -378,6 +384,8 @@ export function createEmptyReport(
       | 'nipKepalaSekolah'
       | 'namaOperator'
       | 'nipOperator'
+      | 'logoPemdaUrl'
+      | 'logoUrl'
     >
   >
 ): MonthlyReportData {

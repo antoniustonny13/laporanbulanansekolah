@@ -179,6 +179,8 @@ export function buildSingleSchoolReport(
     nipKepalaSekolah: school.identitas.nipKepalaSekolah || '',
     namaOperator: school.identitas.namaOperator || '',
     nipOperator: school.identitas.nipOperator || '',
+    logoPemdaUrl: school.identitas.logoPemdaUrl || '',
+    logoUrl: school.identitas.logoUrl || '',
   };
   const baseReport: MonthlyReportData = stored
     ? {

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import dns from 'dns/promises';
 import fs from 'fs';
 import path from 'path';
 import type { AddressInfo } from 'net';
@@ -33,6 +34,7 @@ import {
   type RegisteredSchoolSignatories,
   syncIdentitasToSuratPengantar,
 } from './src/utils/reportDefaults.ts';
+import { isSafeExternalLogoUrl, normalizeLogoUrl } from './src/utils/logoUrl.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
@@ -1069,6 +1071,14 @@ export async function startServer() {
             ...existing.identitas,
             ...(incoming.identitas ?? {}),
             schoolId: school.schoolId,
+            logoPemdaUrl:
+              typeof incoming.identitas?.logoPemdaUrl === 'string'
+                ? incoming.identitas.logoPemdaUrl.trim().slice(0, 500_000)
+                : existing.identitas.logoPemdaUrl || '',
+            logoUrl:
+              typeof incoming.identitas?.logoUrl === 'string'
+                ? incoming.identitas.logoUrl.trim().slice(0, 500_000)
+                : existing.identitas.logoUrl || '',
             jenjang: normalizeJenjang(
               incoming.identitas?.jenjang || school.jenjang,
               incoming.identitas?.namaSekolah || school.identitas.namaSekolah
@@ -1564,6 +1574,137 @@ export async function startServer() {
     } catch (err: any) {
       res.status(502).json({
         error: err?.message || 'Gagal mengirim data ke Google Sheets.',
+      });
+    }
+  });
+
+  // --- SAFE SCHOOL LOGO PROXY (FOR CORS-FREE PREVIEW & PDF EXPORT) ---
+  const ALLOWED_LOGO_MIME = new Set([
+    'image/png',
+    'image/jpeg',
+    'image/jpg',
+    'image/webp',
+    'image/gif',
+    'image/svg+xml',
+  ]);
+  const MAX_LOGO_BYTES = 3 * 1024 * 1024; // 3 MB
+
+  async function assertPublicHost(urlStr: string): Promise<URL> {
+    if (!isSafeExternalLogoUrl(urlStr)) {
+      throw new Error('URL logo tidak diizinkan (alamat lokal/privat diblokir).');
+    }
+    const parsed = new URL(urlStr);
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+    const records = await dns.lookup(hostname, { all: true });
+    if (!records.length) {
+      throw new Error('Domain URL logo tidak dapat ditemukan.');
+    }
+    for (const rec of records) {
+      const checkHost = rec.address.includes(':') ? `[${rec.address}]` : rec.address;
+      if (!isSafeExternalLogoUrl(`http://${checkHost}/`)) {
+        throw new Error('URL logo mengarah ke jaringan lokal/privat yang diblokir.');
+      }
+    }
+    return parsed;
+  }
+
+  async function fetchSafeExternalLogo(initialUrl: string): Promise<{
+    dataUrl: string;
+    mimeType: string;
+  }> {
+    let currentUrl = initialUrl;
+    for (let hop = 0; hop <= 3; hop += 1) {
+      await assertPublicHost(currentUrl);
+      const response = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          'User-Agent': 'SIMLAPOR-Satdik/1.0',
+          Accept: 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/*;q=0.8',
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location || hop === 3) {
+          throw new Error('Terlalu banyak pengalihan URL pada tautan logo.');
+        }
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Gambar logo tidak dapat diakses (HTTP ${response.status}).`);
+      }
+
+      const rawContentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_LOGO_MIME.has(rawContentType)) {
+        throw new Error('Tautan tidak mengembalikan berkas gambar (PNG/JPG/WebP/GIF/SVG).');
+      }
+
+      const contentLengthHeader = Number(response.headers.get('content-length') || 0);
+      if (contentLengthHeader > MAX_LOGO_BYTES) {
+        throw new Error('Ukuran gambar logo melebihi batas maksimal 3 MB.');
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        throw new Error('Gagal membaca isi gambar logo.');
+      }
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > MAX_LOGO_BYTES) {
+            await reader.cancel();
+            throw new Error('Ukuran gambar logo melebihi batas maksimal 3 MB.');
+          }
+          chunks.push(value);
+        }
+      }
+
+      const buf = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+      const mimeType = rawContentType === 'image/jpg' ? 'image/jpeg' : rawContentType;
+      return {
+        dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
+        mimeType,
+      };
+    }
+    throw new Error('Gagal mengambil gambar logo.');
+  }
+
+  app.get('/api/logo-proxy', requireAuth, async (req: AuthedRequest, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    const normalized = normalizeLogoUrl(rawUrl);
+    if (!normalized) {
+      res.status(400).json({ error: 'Format tautan logo tidak valid.' });
+      return;
+    }
+
+    if (normalized.startsWith('data:image/')) {
+      if (normalized.length > 4 * 1024 * 1024) {
+        res.status(400).json({ error: 'Ukuran data gambar logo terlalu besar.' });
+        return;
+      }
+      const mimeMatch = normalized.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+      res.json({
+        dataUrl: normalized,
+        mimeType: mimeMatch?.[1]?.toLowerCase() || 'image/png',
+      });
+      return;
+    }
+
+    try {
+      const result = await fetchSafeExternalLogo(normalized);
+      res.setHeader('Cache-Control', 'private, max-age=600');
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({
+        error: err?.message || 'Gagal memuat gambar logo dari tautan yang diberikan.',
       });
     }
   });

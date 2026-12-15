@@ -1,0 +1,409 @@
+{
+  "version": 2,
+  "schools": {
+    "sch-60301780": {
+      "schoolId": "sch-60301780",
+      "jenjang": "SD",
+      "identitas": {
+        "schoolId": "sch-60301780",
+        "jenjang": "SD",
+        "npsn": "60301780",
+        "namaSekolah": "SD Negeri 03 Nabire",
+        "alamatJalan": "Jl. Mandala",
+        "desaKelurahan": "Kel. Morgo",
+        "kecamatan": "Kec. Nabire",
+        "kabupatenKota": "Kab. Nabire",
+        "provinsi": "Prov. Papua Tengah",
+        "kodePos": "98823",
+        "statusSekolah": "Negeri",
+        "namaYayasan": "",
+        "yayasanJalan": "",
+        "yayasanDesaKelurahan": "",
+        "yayasanKecamatan": "",
+        "yayasanKodePos": "",
+        "akreditasi": "A",
+        "nmrIjinOperasional": "2344",
+        "nmrIjinPendirian": "34566",
+        "luasTanahSekolah": "1000",
+        "nomorSertifikat": "56",
+        "kepemilikanSertifikat": "Milik Pemerintah / Negara",
+        "namaKepalaSekolah": "Hasmawati",
+        "nipKepalaSekolah": "197808022005022006",
+        "namaOperator": "Zaki Ahmad, S.Pd., Gr.",
+        "nipOperator": "197708232001011001"
+      },
+      "reportsByPeriode": {
+        "2026-12": {
+          "periode": "2026-12",
+          "schoolId": "sch-60301780",
+          "jenjang": "SD",
+          "siswaTingkat": [
+            {
+              "id": "tkt-1797329348263-0-nbva",
+              "kelas": "Kelas I",
+              "jumlahRombel": 3,
+              "awalL": 54,
+              "awalP": 45,
+              "masukL": 0,
+              "masukP": 0,
+              "keluarL": 0,
+              "keluarP": 0
+            },
+            {
+              "id": "tkt-1797329348263-1-veh1",
+              "kelas": "Kelas II",
+              "jumlahRombel": 3,
+              "awalL": 54,
+              "awalP": 45,
+              "masukL": 0,
+              "masukP": 0,
+              "keluarL": 0,
+              "keluarP": 0
+            },
+            {
+              "id": "tkt-1797329348263-2-is0o",
+              "kelas": "Kelas III",
+              "jumlahRombel": 3,
+              "awalL": 45,
+              "awalP": 30,
+              "masukL": 0,
+              "masukP": 0,
+              "keluarL": 0,
+              "keluarP": 0
+            },
+            {
+              "id": "tkt-1797329348263-3-1qkh",
+              "kelas": "Kelas IV",
+              "jumlahRombel": 3,
+              "awalL": 50,
+              "awalP": 37,
+              "masukL": 0,
+              "masukP": 0,
+              "keluarL": 0,
+              "keluarP": 0
+            },
+            {
+              "id": "tkt-1797329348263-4-4thb",
+              "kelas": "Kelas V",
+              "jumlahRombel": 2,
+              "awalL": 34,
+              "awalP": 39,
+              "masukL": 0,
+              "masukP": 0,
+              "keluarL": 0,
+              "keluarP": 0
+            },
+            {
+              "id": "tkt-1797329348263-5-y7sw",
+              "kelas": "Kelas VI",
+              "jumlahRombel": 3,
+              "awalL": 34,
+              "awalP": 43,
+              "masukL": 0,
+              "masukP": 0,
+              "keluarL": 0,
+              "keluarP": 0
+            }
+          ],
+          "siswaAgama": [
+            {
+              "id": "agm-1797329348263-0-tjsn",
+              "kelas": "Kelas I",
+              "islamL": 34,
+              "islamP": 34,
+              "protestanL": null,
+              "protestanP": null,
+              "katolikL": null,
+              "katolikP": null,
+              "hinduL": null,
+              "hinduP": null,
+              "budhaL": null,
+              "budhaP": null
+            },
+            {
+              "id": "agm-1797329348263-1-0pzd",
+              "kelas": "Kelas II",
+              "islamL": 34,
+              "islamP": 23,
+              "protestanL": null,
+              "protestanP": null,
+              "katolikL": null,
+              "katolikP": null,
+              "hinduL": null,
+              "hinduP": null,
+              "budhaL": null,
+              "budhaP": null
+            },
+            {
+              "id": "agm-1797329348263-2-uxyy",
+              "kelas": "Kelas III",
+              "islamL": 20,
+              "islamP": 12,
+              "protestanL": null,
+              "protestanP": null,
+              "katolikL": null,
+              "katolikP": null,
+              "hinduL": null,
+              "hinduP": null,
+              "budhaL": null,
+              "budhaP": null
+            },
+            {
+              "id": "agm-1797329348263-3-idag",
+              "kelas": "Kelas IV",
+              "islamL": 23,
+              "islamP": 12,
+              "protestanL": null,
+              "protestanP": null,
+              "katolikL": null,
+              "katolikP": null,
+              "hinduL": null,
+              "hinduP": null,
+              "budhaL": null,
+              "budhaP": null
+            },
+            {
+              "id": "agm-1797329348263-4-x65c",
+              "kelas": "Kelas V",
+              "islamL": 21,
+              "islamP": 23,
+              "protestanL": null,
+              "protestanP": null,
+              "katolikL": null,
+              "katolikP": null,
+              "hinduL": null,
+              "hinduP": null,
+              "budhaL": null,
+              "budhaP": null
+            },
+            {
+              "id": "agm-1797329348263-5-ogyz",
+              "kelas": "Kelas VI",
+              "islamL": 20,
+              "islamP": 20,
+              "protestanL": null,
+              "protestanP": null,
+              "katolikL": null,
+              "katolikP": null,
+              "hinduL": null,
+              "hinduP": null,
+              "budhaL": null,
+              "budhaP": null
+            }
+          ],
+          "siswaOap": [
+            {
+              "id": "oap-1797329348263-0-vn8f",
+              "kelas": "Kelas I",
+              "lakiLaki": null,
+              "perempuan": null
+            },
+            {
+              "id": "oap-1797329348263-1-km7w",
+              "kelas": "Kelas II",
+              "lakiLaki": null,
+              "perempuan": null
+            },
+            {
+              "id": "oap-1797329348263-2-didn",
+              "kelas": "Kelas III",
+              "lakiLaki": null,
+              "perempuan": null
+            },
+            {
+              "id": "oap-1797329348263-3-8kzz",
+              "kelas": "Kelas IV",
+              "lakiLaki": null,
+              "perempuan": null
+            },
+            {
+              "id": "oap-1797329348263-4-903z",
+              "kelas": "Kelas V",
+              "lakiLaki": null,
+              "perempuan": null
+            },
+            {
+              "id": "oap-1797329348263-5-w8bq",
+              "kelas": "Kelas VI",
+              "lakiLaki": null,
+              "perempuan": null
+            }
+          ],
+          "siswaDoMengulang": [
+            {
+              "id": "do-1797329348263-0-fw4n",
+              "kelas": "Kelas I",
+              "doL": null,
+              "doP": null,
+              "mengulangL": null,
+              "mengulangP": null
+            },
+            {
+              "id": "do-1797329348263-1-3gxj",
+              "kelas": "Kelas II",
+              "doL": null,
+              "doP": null,
+              "mengulangL": null,
+              "mengulangP": null
+            },
+            {
+              "id": "do-1797329348263-2-mkts",
+              "kelas": "Kelas III",
+              "doL": null,
+              "doP": null,
+              "mengulangL": null,
+              "mengulangP": null
+            },
+            {
+              "id": "do-1797329348263-3-7lp0",
+              "kelas": "Kelas IV",
+              "doL": null,
+              "doP": null,
+              "mengulangL": null,
+              "mengulangP": null
+            },
+            {
+              "id": "do-1797329348263-4-5vsi",
+              "kelas": "Kelas V",
+              "doL": null,
+              "doP": null,
+              "mengulangL": null,
+              "mengulangP": null
+            },
+            {
+              "id": "do-1797329348263-5-h53n",
+              "kelas": "Kelas VI",
+              "doL": null,
+              "doP": null,
+              "mengulangL": null,
+              "mengulangP": null
+            }
+          ],
+          "guru": [
+            {
+              "id": "guru-1797329764785-0-qahe",
+              "nama": "Hamda",
+              "tempatLahir": "Nabire",
+              "tanggalLahir": "1980-10-23",
+              "nip": "198271018117166",
+              "jk": "P",
+              "nik": "91040229118176",
+              "nuptk": "253711191919",
+              "karpeg": "N-2333",
+              "pangkat": "Penata Muda",
+              "golongan": "III/a",
+              "skCpns": "321-12928",
+              "tmtCpns": "2005-01-01",
+              "skPns": "321-232216",
+              "skPppk": "",
+              "tmtPnsPppk": "2007-01-01",
+              "sertifikasi": "Sudah",
+              "bidangSertifikasi": "Guru Kelas 1",
+              "ijazahTerakhir": "S1",
+              "prodi": "PGSD",
+              "tmtTugasSekolah": "2007-07-01"
+            }
+          ],
+          "tendik": [],
+          "saprasRuangan": [],
+          "saprasSarana": [],
+          "suratPengantar": {
+            "nomorSurat": "",
+            "lampiran": "1 (Satu) Berkas Laporan Bulanan",
+            "perihal": "Penyampaian Laporan Bulanan Satuan Pendidikan Bulan Desember 2026",
+            "tujuanYth": "Kepala Dinas Pendidikan dan Kebudayaan",
+            "tujuanAlamat": "di Tempat",
+            "isiPembuka": "Dengan hormat, bersama ini kami sampaikan Laporan Bulanan Satuan Pendidikan untuk periode Desember 2026 yang memuat data Identitas Sekolah, Keadaan Siswa, Keadaan Guru, Keadaan Tenaga Kependidikan, serta Keadaan Sarana dan Prasarana sesuai kondisi riil di satuan pendidikan kami.",
+            "isiPenutup": "Demikian laporan bulanan ini kami sampaikan sebagai bahan evaluasi dan rekapitulasi data pendidikan. Atas perhatian dan kerja sama Bapak/Ibu, kami ucapkan terima kasih.",
+            "tempatTanggal": "",
+            "namaKepalaSekolah": "Hasmawati",
+            "nipKepalaSekolah": "197808022005022006",
+            "namaOperator": "Zaki Ahmad, S.Pd., Gr.",
+            "nipOperator": "197708232001011001"
+          }
+        }
+      },
+      "syncLogs": [
+        {
+          "timestamp": "2026-12-15T10:20:28.876Z",
+          "periode": "2026-12",
+          "aksi": "KIRIM",
+          "operatorEmail": "Zaki Ahmad, S.Pd., Gr. (@60301780)",
+          "operatorPeran": "operator_sekolah",
+          "ringkasan": "Siswa 6 kls · Guru 1 · Tendik 0 · Ruang 0 · Sarana 0",
+          "schoolId": "sch-60301780",
+          "schoolName": "SD Negeri 03 Nabire"
+        },
+        {
+          "timestamp": "2026-12-15T10:13:19.257Z",
+          "periode": "2026-12",
+          "aksi": "KIRIM",
+          "operatorEmail": "Zaki Ahmad, S.Pd., Gr. (@60301780)",
+          "operatorPeran": "operator_sekolah",
+          "ringkasan": "Siswa 6 kls · Guru 0 · Tendik 0 · Ruang 0 · Sarana 0",
+          "schoolId": "sch-60301780",
+          "schoolName": "SD Negeri 03 Nabire"
+        },
+        {
+          "timestamp": "2026-12-15T10:11:22.852Z",
+          "periode": "2026-12",
+          "aksi": "KIRIM",
+          "operatorEmail": "Zaki Ahmad, S.Pd., Gr. (@60301780)",
+          "operatorPeran": "operator_sekolah",
+          "ringkasan": "Siswa 6 kls · Guru 0 · Tendik 0 · Ruang 0 · Sarana 0",
+          "schoolId": "sch-60301780",
+          "schoolName": "SD Negeri 03 Nabire"
+        }
+      ],
+      "sheetConfig": {
+        "webAppUrl": "https://script.google.com/macros/s/AKfycbw8rvvRk1mbPSa1O-gHDb6WOOy17SuKjBh100U0ypeTI4SwGl-dSrGMy04Y57SD3iw0/exec",
+        "spreadsheetUrl": "",
+        "spreadsheetTitle": "Laporan Bulanan",
+        "updatedAt": "2026-12-15T10:06:47.638Z",
+        "updatedBy": "60301780"
+      },
+      "updatedAt": "2026-12-15T10:20:28.736Z"
+    }
+  },
+  "operators": [
+    {
+      "id": "op-01e6c04a",
+      "username": "admin",
+      "email": "admin@sch.id",
+      "nama": "Tonny",
+      "peran": "admin_dinas",
+      "schoolId": "",
+      "npsn": "",
+      "namaSekolah": "",
+      "jabatan": "Admin Dinas / Koordinator",
+      "aktif": true,
+      "createdAt": "2026-12-15T09:40:03.565Z",
+      "lastLoginAt": "2026-12-15T10:00:06.014Z",
+      "passwordHash": "76976cc233d7a3de9a9b8050bd97d9f4d023e90d427657373bdaa1e146202e8af2e90643baad41c6c1990371e302f61f624aca4f8c441604650490a7a494e43f",
+      "passwordSalt": "4954ad5cac9c301d6f9b2becabc2d2ed"
+    },
+    {
+      "id": "op-8f0affd9",
+      "username": "60301780",
+      "email": "sdn03nabire@gmail.com",
+      "nama": "Zaki Ahmad, S.Pd., Gr.",
+      "peran": "operator_sekolah",
+      "schoolId": "sch-60301780",
+      "jenjang": "SD",
+      "npsn": "60301780",
+      "namaSekolah": "SD Negeri 03 Nabire",
+      "jabatan": "Operator Sekolah",
+      "aktif": true,
+      "createdAt": "2026-12-15T10:05:07.046Z",
+      "lastLoginAt": "2026-12-15T10:30:18.428Z",
+      "passwordHash": "735acda07149fdfbe06611e8b52b9b79763e70fdad6d4ced1997e0bbbe50558e8253c0a9b7e8d8f98f253209c3f0a462b4a8ecad541dc364e6ba629d28864a0f",
+      "passwordSalt": "e088249205a8f48b4ed15607e883bc04"
+    }
+  ],
+  "syncLogs": [],
+  "sheetConfig": {
+    "webAppUrl": "",
+    "spreadsheetUrl": "",
+    "spreadsheetTitle": "Database Laporan Bulanan Satuan Pendidikan"
+  }
+}
