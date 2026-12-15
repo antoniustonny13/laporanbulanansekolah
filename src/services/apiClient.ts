@@ -10,6 +10,7 @@ import {
   type UserRole,
 } from '../types/report';
 import { type SheetSyncBreakdown } from '../utils/sheetSyncProgress';
+import { type PeriodDataSummary } from '../utils/periodCopy';
 
 // Strictly in-memory session token (never stored in localStorage or sessionStorage)
 let sessionToken: string | null = null;
@@ -221,6 +222,7 @@ export interface ReportBundleResponse {
   report: MonthlyReportData;
   monthlyTrends: MonthlyTrendPoint[];
   availablePeriods: string[];
+  periodSummaries?: PeriodDataSummary[];
   syncLogs: SyncLogEntry[];
   sheetConfig: SheetSyncConfig;
   scopeMode: 'single' | 'aggregate';
@@ -253,11 +255,19 @@ export async function saveMonthlyReport(
   report: MonthlyReportData;
   monthlyTrends: MonthlyTrendPoint[];
   availablePeriods: string[];
+  periodSummaries?: PeriodDataSummary[];
 }> {
   return apiFetch(`/api/reports/${encodeURIComponent(periode)}`, {
     method: 'PUT',
     body: JSON.stringify({ report, schoolId }),
   });
+}
+
+export async function getPeriodsSummary(
+  schoolId?: string
+): Promise<{ schoolId: string; periods: PeriodDataSummary[] }> {
+  const qs = schoolId ? `?schoolId=${encodeURIComponent(schoolId)}` : '';
+  return apiFetch(`/api/reports/periods-summary${qs}`);
 }
 
 export async function copyReportFromMonth(
@@ -268,6 +278,8 @@ export async function copyReportFromMonth(
   report: MonthlyReportData;
   monthlyTrends: MonthlyTrendPoint[];
   availablePeriods: string[];
+  periodSummaries?: PeriodDataSummary[];
+  copiedSummary?: PeriodDataSummary;
 }> {
   return apiFetch(`/api/reports/${encodeURIComponent(targetPeriode)}/copy-from`, {
     method: 'POST',

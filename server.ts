@@ -40,6 +40,10 @@ import {
   normalizeNpsnInput,
   normalizeSchoolIdInput,
 } from './src/utils/sheetSyncProgress.ts';
+import {
+  buildCopiedPeriodPayload,
+  summarizePeriodPayload,
+} from './src/utils/periodCopy.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
@@ -1170,6 +1174,37 @@ export async function startServer() {
   });
 
   // --- MONTHLY REPORT ROUTES (STRICT SCHOOL OWNERSHIP ISOLATION) ---
+  app.get('/api/reports/periods-summary', requireAuth, (req: AuthedRequest, res) => {
+    let scope;
+    try {
+      scope = resolveAuthorizedSchoolScope(
+        req.currentUser!,
+        String(req.query.schoolId || ''),
+        ''
+      );
+    } catch (err: any) {
+      res.status(403).json({ error: err?.message || 'Akses sekolah tidak valid.' });
+      return;
+    }
+
+    if (scope.mode !== 'single') {
+      res.json({ schoolId: 'ALL', periods: [] });
+      return;
+    }
+
+    const school = db.schools[scope.schoolId];
+    if (!school) {
+      res.json({ schoolId: scope.schoolId, periods: [] });
+      return;
+    }
+
+    const periods = Object.entries(school.reportsByPeriode)
+      .map(([p, payload]) => summarizePeriodPayload(p, payload))
+      .sort((a, b) => b.periode.localeCompare(a.periode));
+
+    res.json({ schoolId: school.schoolId, periods });
+  });
+
   app.get('/api/reports/:periode', requireAuth, (req: AuthedRequest, res) => {
     const periode = String(req.params.periode || '');
     if (!isValidPeriode(periode)) {
@@ -1235,10 +1270,15 @@ export async function startServer() {
         )
       : [];
 
+    const periodSummaries = Object.entries(school.reportsByPeriode)
+      .map(([p, payload]) => summarizePeriodPayload(p, payload))
+      .sort((a, b) => b.periode.localeCompare(a.periode));
+
     res.json({
       report: buildSingleSchoolReport(school, periode, getRegisteredSchoolSignatories(school.schoolId)),
       monthlyTrends: computeSchoolTrends([school]),
       availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
+      periodSummaries,
       syncLogs: school.syncLogs.slice(0, 40),
       sheetConfig: getEffectiveSheetConfig(school, isAdmin),
       scopeMode: 'single',
@@ -1413,10 +1453,15 @@ export async function startServer() {
 
     saveDb(db);
 
+    const periodSummaries = Object.entries(school.reportsByPeriode)
+      .map(([p, payload]) => summarizePeriodPayload(p, payload))
+      .sort((a, b) => b.periode.localeCompare(a.periode));
+
     res.json({
       report: buildSingleSchoolReport(school, periode, registeredSignatories),
       monthlyTrends: computeSchoolTrends([school]),
       availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
+      periodSummaries,
     });
   });
 
@@ -1456,56 +1501,39 @@ export async function startServer() {
       res.status(400).json({ error: 'Format periode tidak valid.' });
       return;
     }
+    if (sourcePeriode === targetPeriode) {
+      res.status(400).json({ error: 'Bulan sumber dan bulan tujuan tidak boleh sama.' });
+      return;
+    }
     const source = school.reportsByPeriode[sourcePeriode];
-    if (!source) {
-      res.status(404).json({ error: 'Data periode sumber tidak ditemukan pada sekolah ini.' });
+    const sourceSummary = summarizePeriodPayload(sourcePeriode, source);
+    if (!source || !sourceSummary.hasAnyData) {
+      res.status(404).json({
+        error: `Belum ada data siswa, guru, tendik, atau sarpras pada periode ${formatPeriodeLabel(sourcePeriode)} untuk disalin.`,
+      });
       return;
     }
 
-    const rolledTingkat = source.siswaTingkat.map((r) => {
-      const t = calcSiswaTingkatTotals(r);
-      return {
-        ...r,
-        awalL: t.akhirL,
-        awalP: t.akhirP,
-        masukL: null,
-        masukP: null,
-        keluarL: null,
-        keluarP: null,
-      };
-    });
-
-    const targetBase = createEmptyReport(targetPeriode, {
-      schoolId: school.schoolId,
-      jenjang: school.jenjang,
-    });
-    school.reportsByPeriode[targetPeriode] = {
-      periode: targetPeriode,
-      schoolId: school.schoolId,
-      jenjang: school.jenjang,
-      siswaTingkat: rolledTingkat,
-      siswaAgama: source.siswaAgama,
-      siswaOap: source.siswaOap,
-      siswaDoMengulang: source.siswaDoMengulang.map((r) => ({
-        ...r,
-        doL: null,
-        doP: null,
-        mengulangL: null,
-        mengulangP: null,
-      })),
-      guru: source.guru,
-      tendik: source.tendik,
-      saprasRuangan: source.saprasRuangan,
-      saprasSarana: source.saprasSarana,
-      suratPengantar: targetBase.suratPengantar,
-    };
+    const copiedPayload = buildCopiedPeriodPayload(
+      source,
+      targetPeriode,
+      { schoolId: school.schoolId, jenjang: school.jenjang },
+      school.reportsByPeriode[targetPeriode]?.suratPengantar
+    );
+    school.reportsByPeriode[targetPeriode] = copiedPayload;
     school.updatedAt = new Date().toISOString();
     saveDb(db);
+
+    const periodSummaries = Object.entries(school.reportsByPeriode)
+      .map(([p, payload]) => summarizePeriodPayload(p, payload))
+      .sort((a, b) => b.periode.localeCompare(a.periode));
 
     res.json({
       report: buildSingleSchoolReport(school, targetPeriode, getRegisteredSchoolSignatories(school.schoolId)),
       monthlyTrends: computeSchoolTrends([school]),
       availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
+      periodSummaries,
+      copiedSummary: summarizePeriodPayload(targetPeriode, copiedPayload),
     });
   });
 
@@ -1938,10 +1966,15 @@ export async function startServer() {
         schoolId: school.schoolId,
       });
 
+      const periodSummaries = Object.entries(school.reportsByPeriode)
+        .map(([p, payload]) => summarizePeriodPayload(p, payload))
+        .sort((a, b) => b.periode.localeCompare(a.periode));
+
       res.json({
         report: builtSingleReport,
         monthlyTrends: computeSchoolTrends([school]),
         availablePeriods: Object.keys(school.reportsByPeriode).sort((a, b) => b.localeCompare(a)),
+        periodSummaries,
         syncLogs: school.syncLogs.slice(0, 40),
         sheetConfig: effSingleCfg,
         scopeMode: 'single',

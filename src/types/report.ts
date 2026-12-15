@@ -278,6 +278,7 @@ export type NavSection =
   | 'guru'
   | 'tendik'
   | 'sapras'
+  | 'salin'
   | 'surat'
   | 'unduhan'
   | 'operator';

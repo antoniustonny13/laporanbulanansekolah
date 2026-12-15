@@ -20,6 +20,7 @@ import {
   AlertCircle,
   KeyRound,
   Plus,
+  Copy,
 } from 'lucide-react';
 import {
   BULAN_ID,
@@ -74,6 +75,8 @@ import { KeadaanSaprasView } from './components/KeadaanSaprasView';
 import { SuratPengantarView } from './components/SuratPengantarView';
 import { PusatUnduhanView } from './components/PusatUnduhanView';
 import { ManajemenOperatorView } from './components/ManajemenOperatorView';
+import { SalinDataView } from './components/SalinDataView';
+import { type PeriodDataSummary } from './utils/periodCopy';
 
 function getCurrentPeriode(): string {
   const now = new Date();
@@ -89,6 +92,7 @@ const NAV_ITEMS: { id: NavSection; label: string; code: string; icon: typeof Lay
   { id: 'guru', label: 'Keadaan Guru', code: 'D', icon: GraduationCap },
   { id: 'tendik', label: 'Keadaan Tendik', code: 'E', icon: Briefcase },
   { id: 'sapras', label: 'Keadaan Sarpras', code: 'F', icon: Warehouse },
+  { id: 'salin', label: 'Salin Data', code: 'K', icon: Copy },
   { id: 'surat', label: 'Surat Pengantar', code: 'S', icon: FileText },
   { id: 'unduhan', label: 'Pusat Unduhan', code: 'U', icon: Download },
   { id: 'operator', label: 'Manajemen Pengguna', code: 'P', icon: ShieldCheck },
@@ -123,6 +127,7 @@ export default function App() {
   const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>([]);
   const [monthlyTrends, setMonthlyTrends] = useState<MonthlyTrendPoint[]>([]);
   const [availablePeriods, setAvailablePeriods] = useState<string[]>([]);
+  const [periodSummaries, setPeriodSummaries] = useState<PeriodDataSummary[]>([]);
   const [sheetConfig, setSheetConfig] = useState<SheetSyncConfig>({
     webAppUrl: '',
     spreadsheetUrl: '',
@@ -217,6 +222,7 @@ export default function App() {
         setReport(bundle.report);
         setMonthlyTrends(bundle.monthlyTrends);
         setAvailablePeriods(bundle.availablePeriods);
+        setPeriodSummaries(bundle.periodSummaries || []);
         setSyncLogs(bundle.syncLogs);
         setSheetConfig(bundle.sheetConfig);
         setScopeMode(bundle.scopeMode || 'single');
@@ -297,6 +303,7 @@ export default function App() {
     setOperators([]);
     setAllSchools([]);
     setFilteredSchools([]);
+    setPeriodSummaries([]);
     setAdminJenjang('ALL');
     setAdminSchoolId('ALL');
     setActiveSchoolId(null);
@@ -405,6 +412,9 @@ export default function App() {
       setReport(res.report);
       setMonthlyTrends(res.monthlyTrends);
       setAvailablePeriods(res.availablePeriods);
+      if (res.periodSummaries) {
+        setPeriodSummaries(res.periodSummaries);
+      }
       setHasUnsavedChanges(false);
       showToast(`Data laporan ${formatPeriodeLabel(periode)} berhasil disimpan.`);
       return true;
@@ -442,6 +452,9 @@ export default function App() {
       setReport(bundle.report);
       setMonthlyTrends(bundle.monthlyTrends);
       setAvailablePeriods(bundle.availablePeriods);
+      if (bundle.periodSummaries) {
+        setPeriodSummaries(bundle.periodSummaries);
+      }
       setSyncLogs(bundle.syncLogs);
       setSheetConfig(bundle.sheetConfig);
       if (currentUser?.peran === 'admin_dinas') {
@@ -523,25 +536,41 @@ export default function App() {
     }
   };
 
-  const handleCopyFromPreviousMonth = async (sourcePeriode: string) => {
-    if (scopeMode === 'aggregate') return;
+  const handleCopyFromPreviousMonth = async (
+    sourcePeriode: string,
+    targetPeriodeOverride?: string
+  ): Promise<PeriodDataSummary | null> => {
+    if (scopeMode === 'aggregate') return null;
+    const targetPeriode = targetPeriodeOverride || periode;
     setIsSaving(true);
     setWorkspaceError(null);
     try {
-      const res = await copyReportFromMonth(periode, sourcePeriode, activeSchoolId || undefined);
+      const res = await copyReportFromMonth(
+        targetPeriode,
+        sourcePeriode,
+        activeSchoolId || undefined
+      );
+      if (targetPeriode !== periode) {
+        setPeriode(targetPeriode);
+      }
       setReport(res.report);
       setMonthlyTrends(res.monthlyTrends);
       setAvailablePeriods(res.availablePeriods);
+      if (res.periodSummaries) {
+        setPeriodSummaries(res.periodSummaries);
+      }
       setHasUnsavedChanges(false);
       showToast(
-        `Data ${formatPeriodeLabel(sourcePeriode)} berhasil disalin ke ${formatPeriodeLabel(periode)}.`
+        `Data ${formatPeriodeLabel(sourcePeriode)} berhasil disalin ke ${formatPeriodeLabel(targetPeriode)}.`
       );
+      return res.copiedSummary ?? null;
     } catch (err: any) {
       if (err instanceof SessionExpiredError) {
         handleSessionExpired(err.message);
       } else {
         setWorkspaceError(err?.message || 'Gagal menyalin data bulan sebelumnya.');
       }
+      return null;
     } finally {
       setIsSaving(false);
     }
@@ -1044,6 +1073,22 @@ export default function App() {
                   onExportPdf={() => {
                     void exportReportPdf(report, 'sapras');
                   }}
+                />
+              )}
+
+              {effectiveSection === 'salin' && (
+                <SalinDataView
+                  activePeriode={periode}
+                  schoolName={report.identitas.namaSekolah || currentUser.namaSekolah || ''}
+                  npsn={report.identitas.npsn || currentUser.npsn || ''}
+                  jenjang={report.identitas.jenjang || currentUser.jenjang}
+                  periodSummaries={periodSummaries}
+                  canCopy={canEditSection(currentRole, 'salin')}
+                  isAggregateView={isAggregateView}
+                  isCopying={isSaving}
+                  onOpenDataEntry={isAdmin ? handleOpenDataEntry : undefined}
+                  onNavigate={setActiveSection}
+                  onExecuteCopy={handleCopyFromPreviousMonth}
                 />
               )}
 
