@@ -9,14 +9,14 @@ export function buildAppsScriptTemplate(spreadsheetUrl?: string): string {
 
   return `// SIMLAPOR Satdik — Google Apps Script Bridge (12 Tab Otomatis)
 // Cara pasang:
-// 1. Buka Google Sheet -> Ekstensi -> Apps Script -> Tempel seluruh kode ini.
+// 1. Buka Google Sheet -> Ekstensi -> Apps Script -> Hapus isi lama Code.gs (Ctrl+A lalu Delete), kemudian tempel seluruh kode ini.
 // 2. Pilih fungsi "setupSheets" di toolbar atas lalu klik Jalankan (Run) sekali untuk otorisasi & membuat tab.
 // 3. Klik Terapkan (Deploy) -> Deployment Baru -> Aplikasi Web (Execute as: Me, Who has access: Anyone).
 
 // Opsional: isi ID Spreadsheet jika skrip dibuat terpisah di script.google.com (kosongkan jika dibuka dari Ekstensi -> Apps Script).
-const SPREADSHEET_ID = '${spreadsheetId}';
+var SPREADSHEET_ID = '${spreadsheetId}';
 
-const TABS = {
+var TABS = {
   IDENTITAS: 'Identitas_Sekolah',
   SISWA_TINGKAT: 'Siswa_Tingkat',
   SISWA_AGAMA: 'Siswa_Agama',
@@ -32,7 +32,7 @@ const TABS = {
   STORE: '_SIMLAPOR_JSON'
 };
 
-const TAB_HEADERS = {
+var TAB_HEADERS = {
   IDENTITAS: ['NPSN','Nama_Sekolah','Jalan','Desa_Kelurahan','Kecamatan','Kabupaten_Kota','Provinsi','Kode_Pos','Status','Nama_Yayasan','Akreditasi','Ijin_Operasional','Ijin_Pendirian','Luas_Tanah','No_Sertifikat','Kepemilikan','Nama_Kepala_Sekolah','NIP_Kepala_Sekolah','Nama_Operator','NIP_Operator'],
   SISWA_TINGKAT: ['Periode','Kelas','Rombel','Awal_L','Awal_P','Masuk_L','Masuk_P','Keluar_L','Keluar_P'],
   SISWA_AGAMA: ['Periode','Kelas','Islam_L','Islam_P','Protestan_L','Protestan_P','Katolik_L','Katolik_P','Hindu_L','Hindu_P','Budha_L','Budha_P'],
@@ -143,7 +143,7 @@ function doPost(e) {
     (r.siswaAgama || []).map(function (x) { return [periode,x.kelas,x.islamL,x.islamP,x.protestanL,x.protestanP,x.katolikL,x.katolikP,x.hinduL,x.hinduP,x.budhaL,x.budhaP]; })
   );
   writePeriodTab(ss, TABS.SISWA_OAP, periode, TAB_HEADERS.SISWA_OAP,
-    (r.siswaOap || []).map(function (x) { return [periode,x.kelas,x.lakiLaki,x.perempuan,x.lakiLaki + x.perempuan]; })
+    (r.siswaOap || []).map(function (x) { return [periode,x.kelas,x.lakiLaki == null ? '' : x.lakiLaki,x.perempuan == null ? '' : x.perempuan,(Number(x.lakiLaki) || 0) + (Number(x.perempuan) || 0)]; })
   );
   writePeriodTab(ss, TABS.SISWA_DO, periode, TAB_HEADERS.SISWA_DO,
     (r.siswaDoMengulang || []).map(function (x) { return [periode,x.kelas,x.doL,x.doP,x.mengulangL,x.mengulangP]; })

@@ -140,3 +140,12 @@ test('Apps Script doPost writes report data and doGet reads it back accurately',
   assert.equal(getOut.identitas.namaSekolah, 'SDN 01 Abepura');
   assert.equal(getOut.report.siswaTingkat.length, 1);
 });
+
+test('Apps Script template uses var for top-level globals so duplicate paste or multi-file projects do not throw SyntaxError', () => {
+  const { sandbox } = createMockAppsScriptEnv();
+  const script = buildAppsScriptTemplate('https://docs.google.com/spreadsheets/d/1MySheetId/edit');
+  assert.doesNotThrow(() => {
+    vm.runInContext(`${script}\n\n${script}`, sandbox);
+  });
+  assert.equal(sandbox.setupSheets(), 'OK: Database SIMLAPOR Test');
+});

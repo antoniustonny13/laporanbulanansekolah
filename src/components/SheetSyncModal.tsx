@@ -184,7 +184,7 @@ export function SheetSyncModal({
               </div>
               <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1">
                 <li>Buka Google Spreadsheet sekolah Anda, lalu pilih menu <strong>Ekstensi → Apps Script</strong>.</li>
-                <li>Salin dan tempel seluruh kode Apps Script SIMLAPOR, pilih fungsi <span className="font-mono font-semibold text-slate-800">setupSheets</span> lalu klik <strong>Jalankan (Run)</strong> sekali untuk otorisasi dan membuat seluruh tab otomatis.</li>
+                <li>Hapus seluruh isi lama di <span className="font-mono">Code.gs</span> (<strong>Ctrl+A</strong> lalu <strong>Delete</strong>), salin &amp; tempel kode Apps Script SIMLAPOR, pilih fungsi <span className="font-mono font-semibold text-slate-800">setupSheets</span> lalu klik <strong>Jalankan (Run)</strong> sekali untuk otorisasi dan membuat seluruh tab otomatis.</li>
                 <li>Klik <strong>Terapkan (Deploy) → Deployment Baru → Aplikasi Web</strong> (Jalankan sebagai: <em>Saya</em>, Akses: <em>Siapa saja / Anyone</em>), lalu tempelkan URL Web App (<span className="font-mono">https://script.google.com/macros/s/.../exec</span>) di kolom atas dan simpan.</li>
               </ol>
 
