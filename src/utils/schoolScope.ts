@@ -13,12 +13,12 @@ import {
   createEmptyReport,
   formatPeriodeLabel,
   inferJenjangFromName,
-} from '../types/report';
-import { toNum } from './numericInput';
+} from '../types/report.ts';
+import { toNum } from './numericInput.ts';
 import {
   type RegisteredSchoolSignatories,
   enrichSingleSchoolSignatories,
-} from './reportDefaults';
+} from './reportDefaults.ts';
 
 export interface SchoolDataRecord {
   schoolId: string;

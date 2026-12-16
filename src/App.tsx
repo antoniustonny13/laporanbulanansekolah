@@ -102,6 +102,8 @@ export default function App() {
   // Server-backed operator auth state (no Google Sign-In)
   const [isCheckingStatus, setIsCheckingStatus] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [hasSheetConnection, setHasSheetConnection] = useState(false);
+  const [allowCustomSheetUrlOnRegister, setAllowCustomSheetUrlOnRegister] = useState(true);
   const [loginSchoolName, setLoginSchoolName] = useState('');
   const [currentUser, setCurrentUser] = useState<OperatorAccount | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -178,18 +180,36 @@ export default function App() {
     setAuthNotice(msg || 'Sesi login telah berakhir. Silakan masuk kembali.');
   }, []);
 
-  const refreshAuthStatus = useCallback(async () => {
-    setIsCheckingStatus(true);
+  const refreshAuthStatus = useCallback(async (silent = false) => {
+    if (!silent) setIsCheckingStatus(true);
     try {
       const status = await getAuthStatus();
       setNeedsSetup(status.needsSetup);
+      setHasSheetConnection(Boolean(status.hasSheetConnection));
+      setAllowCustomSheetUrlOnRegister(
+        status.allowCustomSheetUrlOnRegister !== undefined
+          ? Boolean(status.allowCustomSheetUrlOnRegister)
+          : !status.hasSheetConnection
+      );
       setLoginSchoolName(status.schoolName || '');
     } catch {
-      setNeedsSetup(false);
+      if (!silent) setNeedsSetup(false);
     } finally {
-      setIsCheckingStatus(false);
+      if (!silent) setIsCheckingStatus(false);
     }
   }, []);
+
+  const handleRegistrationComplete = useCallback(
+    (pulledSchoolName?: string) => {
+      setNeedsSetup(false);
+      setHasSheetConnection(true);
+      if (pulledSchoolName) {
+        setLoginSchoolName(pulledSchoolName);
+      }
+      void refreshAuthStatus(true);
+    },
+    [refreshAuthStatus]
+  );
 
   useEffect(() => {
     refreshAuthStatus();
@@ -619,9 +639,12 @@ export default function App() {
     return (
       <OperatorAuthScreen
         needsSetup={needsSetup}
+        hasSheetConnection={hasSheetConnection}
+        allowCustomSheetUrlOnRegister={allowCustomSheetUrlOnRegister}
         schoolName={loginSchoolName}
         notice={authNotice}
         onAuthenticated={handleAuthenticated}
+        onRegistrationComplete={handleRegistrationComplete}
       />
     );
   }

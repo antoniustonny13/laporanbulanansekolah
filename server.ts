@@ -45,11 +45,17 @@ import {
   summarizePeriodPayload,
 } from './src/utils/periodCopy.ts';
 import {
+  evaluateSheetRegisterAuth,
   findMatchingSheetOperator,
   hasStoredPasswordHash,
   mergeSheetOperatorsIntoLocal,
+  normalizeUsernameInput,
   serializeOperatorForSheet,
 } from './src/utils/operatorSheetSync.ts';
+import {
+  resolveBootstrapAuthStatus,
+  resolveRegisterSheetUrl,
+} from './src/utils/desktopRegistration.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
@@ -519,23 +525,30 @@ export async function startServer() {
 
   // --- AUTH ROUTES ---
   app.get('/api/auth/status', (_req, res) => {
-    const hasAdmin = db.operators.some((o) => o.peran === 'admin_dinas' && o.aktif);
-    const admin = db.operators.find((o) => o.peran === 'admin_dinas');
+    const admin = db.operators.find((o) => o.peran === 'admin_dinas' && o.aktif);
+    const firstSchool = Object.values(db.schools)[0];
     const hasSheetConnection = Boolean(getEffectiveSheetConfig(undefined, true).webAppUrl);
+    const bootstrap = resolveBootstrapAuthStatus(db.operators, hasSheetConnection);
     res.json({
-      needsSetup: !hasAdmin,
+      needsSetup: bootstrap.needsSetup,
+      hasAdmin: bootstrap.hasAdmin,
       totalUsers: db.operators.length,
-      schoolName: admin?.namaSekolah || 'Portal SIMLAPOR Satdik',
-      hasSheetConnection,
+      schoolName:
+        admin?.namaSekolah ||
+        firstSchool?.identitas?.namaSekolah ||
+        'Portal SIMLAPOR Satdik',
+      hasSheetConnection: bootstrap.hasSheetConnection,
+      allowCustomSheetUrlOnRegister: bootstrap.allowCustomSheetUrlOnRegister,
     });
   });
 
-  // One-time atomic first-run admin setup (locked permanently once an admin exists)
+  // One-time atomic first-run admin setup (locked permanently once any active operator exists)
   app.post('/api/auth/setup', (req, res) => {
-    const hasAdmin = db.operators.some((o) => o.peran === 'admin_dinas' && o.aktif);
-    if (hasAdmin) {
+    const hasAnyActiveAccount = db.operators.some((o) => o.aktif !== false);
+    if (hasAnyActiveAccount) {
       res.status(409).json({
-        error: 'Akun Admin sudah terdaftar. Silakan masuk menggunakan username dan kata sandi Anda.',
+        error:
+          'Sistem sudah diaktifkan di perangkat ini. Silakan masuk menggunakan username dan kata sandi Anda.',
       });
       return;
     }
@@ -609,9 +622,7 @@ export async function startServer() {
   });
 
   app.post('/api/auth/login', (req, res) => {
-    const identifier = String(req.body?.identifier || req.body?.username || '')
-      .trim()
-      .toLowerCase();
+    const identifier = normalizeUsernameInput(req.body?.identifier || req.body?.username);
     const password = String(req.body?.password || '');
 
     if (!identifier || !password) {
@@ -671,7 +682,7 @@ export async function startServer() {
 
   // --- SCHOOL REGISTRATION + INITIAL GOOGLE SHEET PULL ---
   app.post('/api/auth/register-pull', async (req, res) => {
-    const rawUsername = String(req.body?.username || '').trim().toLowerCase();
+    const rawUsername = normalizeUsernameInput(req.body?.username);
     const password = String(req.body?.password || '');
     const rawSchoolId = normalizeSchoolIdInput(String(req.body?.schoolId || ''));
     const rawNpsn = normalizeNpsnInput(String(req.body?.npsn || ''));
@@ -746,23 +757,21 @@ export async function startServer() {
 
     const candidateSchool = db.schools[rawSchoolId];
     const activeConfig = getEffectiveSheetConfig(candidateSchool, true);
-    if (!activeConfig.webAppUrl) {
-      if (!localPasswordOk) {
-        recordFailedAttempt();
-        res.status(401).json({
-          error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
-        });
-        return;
-      }
-      res.status(400).json({
-        error:
-          'Koneksi Google Sheet belum diatur oleh Admin Dinas. Hubungi Admin untuk mengatur URL Google Apps Script terlebih dahulu.',
-      });
+    const hasAdmin = db.operators.some((o) => o.peran === 'admin_dinas' && o.aktif !== false);
+    const requestedWebAppUrl = String(req.body?.webAppUrl || '').trim();
+    const sheetUrlResolution = resolveRegisterSheetUrl({
+      configuredUrl: activeConfig.webAppUrl,
+      requestedUrl: requestedWebAppUrl,
+      hasAdmin,
+      validateUrlFn: (raw) => validateAppsScriptUrl(raw).toString(),
+    });
+    if (!sheetUrlResolution.ok) {
+      res.status(sheetUrlResolution.status).json({ error: sheetUrlResolution.error });
       return;
     }
 
     try {
-      const url = new URL(validateAppsScriptUrl(activeConfig.webAppUrl).toString());
+      const url = new URL(sheetUrlResolution.webAppUrl);
       url.searchParams.set('action', 'pull');
       url.searchParams.set('periode', targetPeriode);
       url.searchParams.set('schoolId', rawSchoolId);
@@ -784,47 +793,31 @@ export async function startServer() {
 
       // If local credentials were missing or stale, verify against encrypted password hash in Google Sheet
       if (!localPasswordOk) {
-        if (!sheetOp) {
-          recordFailedAttempt();
-          res.status(401).json({
-            error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
-          });
-          return;
-        }
-        if (!hasStoredPasswordHash(sheetOp)) {
-          recordFailedAttempt();
-          res.status(409).json({
-            error:
-              'Akun operator ditemukan di Google Sheet, namun kata sandi terenkripsi belum tersimpan di database Google Sheet. Minta Admin Dinas memperbarui skrip Code.gs di Google Sheet lalu klik "Sinkronkan Akun ke Sheet" pada Manajemen Pengguna.',
-          });
-          return;
-        }
-        if (!verifyPassword(password, sheetOp.passwordSalt!, sheetOp.passwordHash!)) {
-          recordFailedAttempt();
-          res.status(401).json({
-            error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
-          });
-          return;
-        }
-        if (!sheetOp.aktif) {
-          res.status(403).json({
-            error: 'Akun operator ini sedang dinonaktifkan. Hubungi Admin Dinas / Koordinator.',
-          });
+        const authCheck = evaluateSheetRegisterAuth({
+          sheetOperators: data.operators,
+          sheetOp,
+          hasSchoolDataInSheet: Boolean(pulledIdentitas || pulledReport),
+          verifyPasswordFn: (salt, hash) => verifyPassword(password, salt, hash),
+        });
+        if (!authCheck.ok) {
+          if (authCheck.countAsFailedAttempt) recordFailedAttempt();
+          res.status(authCheck.status).json({ error: authCheck.error });
           return;
         }
 
+        const verifiedOp = authCheck.sheetOp;
         mergeSheetOperatorsIntoLocal(
           db.operators,
-          [sheetOp],
+          [verifiedOp],
           {
             schoolId: rawSchoolId,
-            jenjang: sheetOp.jenjang,
-            npsn: cleanNpsnParam || sheetOp.npsn,
-            namaSekolah: pulledIdentitas?.namaSekolah || sheetOp.namaSekolah,
+            jenjang: verifiedOp.jenjang,
+            npsn: cleanNpsnParam || verifiedOp.npsn,
+            namaSekolah: pulledIdentitas?.namaSekolah || verifiedOp.namaSekolah,
           },
           () => `op-${crypto.randomUUID().slice(0, 8)}`
         );
-        user = db.operators.find((o) => o.username.toLowerCase() === sheetOp.username.toLowerCase());
+        user = db.operators.find((o) => o.username.toLowerCase() === verifiedOp.username.toLowerCase());
       }
 
       if (!user) {
@@ -871,18 +864,36 @@ export async function startServer() {
         );
       }
 
+      const nowIso = new Date().toISOString();
+      // Only persist the Google Apps Script URL AFTER operator credentials & school data are verified
+      if (sheetUrlResolution.shouldPersistSchool) {
+        school.sheetConfig.webAppUrl = sheetUrlResolution.webAppUrl;
+        school.sheetConfig.updatedAt = nowIso;
+        school.sheetConfig.updatedBy = user.username;
+      }
+      if (sheetUrlResolution.shouldPersistGlobal) {
+        db.sheetConfig.webAppUrl = sheetUrlResolution.webAppUrl;
+        db.sheetConfig.updatedAt = nowIso;
+        db.sheetConfig.updatedBy = user.username;
+      }
       if (data.spreadsheetTitle && typeof data.spreadsheetTitle === 'string') {
         school.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
+        if (sheetUrlResolution.shouldPersistGlobal) {
+          db.sheetConfig.spreadsheetTitle = data.spreadsheetTitle;
+        }
       }
       if (data.spreadsheetUrl && typeof data.spreadsheetUrl === 'string') {
         try {
-          school.sheetConfig.spreadsheetUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
+          const validDispUrl = validateSpreadsheetDisplayUrl(data.spreadsheetUrl);
+          school.sheetConfig.spreadsheetUrl = validDispUrl;
+          if (sheetUrlResolution.shouldPersistGlobal) {
+            db.sheetConfig.spreadsheetUrl = validDispUrl;
+          }
         } catch {
           // ignore non-standard url
         }
       }
 
-      const nowIso = new Date().toISOString();
       user.registered = true;
       user.registeredAt = nowIso;
 
@@ -1745,7 +1756,7 @@ export async function startServer() {
             namaSekolah: req.currentUser!.namaSekolah,
           });
         school.sheetConfig = nextCfg;
-        if (req.currentUser!.peran === 'admin_dinas' && !db.sheetConfig.webAppUrl && nextCfg.webAppUrl) {
+        if (req.currentUser!.peran === 'admin_dinas' && nextCfg.webAppUrl) {
           db.sheetConfig = { ...nextCfg };
         }
       } else {
@@ -1766,6 +1777,18 @@ export async function startServer() {
     if (db.sheetConfig?.webAppUrl) return db.sheetConfig;
     const configuredSchool = getAllSchoolsList().find((s) => Boolean(s.sheetConfig?.webAppUrl));
     if (configuredSchool) return configuredSchool.sheetConfig;
+    const envWebApp = String(process.env.SIMLAPOR_SHEET_WEBAPP_URL || '').trim();
+    if (envWebApp) {
+      try {
+        const validEnvUrl = validateAppsScriptUrl(envWebApp).toString();
+        return {
+          ...defaultSheetConfig(),
+          webAppUrl: validEnvUrl,
+        };
+      } catch {
+        // Ignore invalid env URL
+      }
+    }
     return school?.sheetConfig || db.sheetConfig;
   }
 
@@ -2469,8 +2492,8 @@ export async function startServer() {
     }
   });
 
-  // Mount Vite in dev or serve static dist in production
-  const isProd = process.env.NODE_ENV === 'production';
+  // Mount Vite in dev or serve static dist in production / Cloud Run
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -2503,5 +2526,8 @@ export async function startServer() {
 }
 
 if (process.env.SIMLAPOR_EMBEDDED !== '1') {
-  startServer();
+  startServer().catch((err) => {
+    console.error('Failed to start SIMLAPOR Satdik server:', err);
+    process.exit(1);
+  });
 }

@@ -57,7 +57,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     json = { error: text || `HTTP ${res.status}` };
   }
 
-  if (res.status === 401 && url !== '/api/auth/login') {
+  if (res.status === 401 && url !== '/api/auth/login' && url !== '/api/auth/register-pull') {
     sessionToken = null;
     throw new SessionExpiredError(json?.error);
   }
@@ -72,9 +72,11 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 
 export interface AuthStatusResponse {
   needsSetup: boolean;
+  hasAdmin?: boolean;
   totalUsers: number;
   schoolName: string;
   hasSheetConnection?: boolean;
+  allowCustomSheetUrlOnRegister?: boolean;
 }
 
 export interface RegisterPullResponse {
@@ -125,6 +127,7 @@ export async function registerAndPullSchool(payload: {
   username: string;
   password: string;
   periode: string;
+  webAppUrl?: string;
 }): Promise<RegisterPullResponse> {
   return apiFetch<RegisterPullResponse>('/api/auth/register-pull', {
     method: 'POST',

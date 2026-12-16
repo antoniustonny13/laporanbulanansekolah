@@ -2,8 +2,8 @@ import {
   type MonthlyReportData,
   calcSiswaTingkatTotals,
   formatPeriodeLabel,
-} from '../types/report';
-import { toNum } from './numericInput';
+} from '../types/report.ts';
+import { toNum } from './numericInput.ts';
 
 export type SheetSyncMode = 'register_pull' | 'pull' | 'push';
 

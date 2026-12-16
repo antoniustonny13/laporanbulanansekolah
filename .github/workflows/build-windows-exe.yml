@@ -2,6 +2,11 @@ name: Build Windows EXE
 
 on:
   workflow_dispatch:
+    inputs:
+      sheet_webapp_url:
+        description: 'Opsional: URL Web App Google Apps Script (/exec) agar langsung aktif di semua laptop sekolah'
+        required: false
+        type: string
   push:
     tags:
       - 'v*'
@@ -25,6 +30,8 @@ jobs:
         run: npm run build
 
       - name: Build embedded server & Electron staging folder
+        env:
+          SIMLAPOR_SHEET_WEBAPP_URL: ${{ github.event.inputs.sheet_webapp_url || secrets.SIMLAPOR_SHEET_WEBAPP_URL }}
         run: npm run build:server
 
       - name: Package Windows Installer & Portable EXE

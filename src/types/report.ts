@@ -1,4 +1,4 @@
-import { toNum } from '../utils/numericInput';
+import { toNum } from '../utils/numericInput.ts';
 
 export type UserRole =
   | 'admin_dinas'

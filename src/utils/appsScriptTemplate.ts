@@ -431,7 +431,12 @@ function readOperatorsForSchool(ss, effectiveKey, targetKey, effectiveNpsn, stor
   }
 
   // 1. Load salted passwordHash + passwordSalt snapshots from _SIMLAPOR_JSON
-  var jsonOps = (effectiveKey && storeData.operatorsByKey[effectiveKey]) || (targetKey && storeData.operatorsByKey[targetKey]) || null;
+  var jsonOps =
+    (effectiveKey && storeData.operatorsByKey[effectiveKey]) ||
+    (targetKey && storeData.operatorsByKey[targetKey]) ||
+    (effectiveNpsn && storeData.operatorsByKey['sch-' + effectiveNpsn]) ||
+    (effectiveNpsn && storeData.operatorsByKey[effectiveNpsn]) ||
+    null;
   if (!jsonOps && effectiveNpsn) {
     var opKeys = Object.keys(storeData.operatorsByKey);
     for (var okIdx = 0; okIdx < opKeys.length; okIdx++) {
@@ -464,9 +469,9 @@ function readOperatorsForSchool(ss, effectiveKey, targetKey, effectiveNpsn, stor
         var rNpsn = normalizeNpsn(row[6]);
         var matched =
           (!effectiveKey && !targetKey && !effectiveNpsn) ||
-          (effectiveKey && rKey === effectiveKey) ||
-          (targetKey && rKey === targetKey) ||
-          (effectiveNpsn && (rNpsn === effectiveNpsn || rKey === 'sch-' + effectiveNpsn));
+          (effectiveKey && (rKey === effectiveKey || 'sch-' + rKey === effectiveKey)) ||
+          (targetKey && (rKey === targetKey || 'sch-' + rKey === targetKey)) ||
+          (effectiveNpsn && (rNpsn === effectiveNpsn || rKey === 'sch-' + effectiveNpsn || rKey === effectiveNpsn));
         if (!matched) continue;
         addOp({
           schoolId: rKey,

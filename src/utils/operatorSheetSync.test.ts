@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  evaluateSheetRegisterAuth,
   findMatchingSheetOperator,
   hasStoredPasswordHash,
   mergeSheetOperatorsIntoLocal,
+  normalizeUsernameInput,
+  sanitizeSyncRole,
   serializeOperatorForSheet,
   type StoredOperatorLike,
 } from './operatorSheetSync';
@@ -45,7 +48,16 @@ test('serializeOperatorForSheet exports salted hash for school roles and blocks 
   assert.equal(adminOp, null);
 });
 
-test('findMatchingSheetOperator matches username, schoolId, and NPSN and ignores admin_dinas', () => {
+test('sanitizeSyncRole normalizes Indonesian role labels and blocks admin roles', () => {
+  assert.equal(sanitizeSyncRole('Operator Sekolah'), 'operator_sekolah');
+  assert.equal(sanitizeSyncRole('Kepala Sekolah'), 'kepala_sekolah');
+  assert.equal(sanitizeSyncRole('Operator Sarpras'), 'operator_sarpras');
+  assert.equal(sanitizeSyncRole('Admin Dinas / Koordinator'), null);
+  assert.equal(sanitizeSyncRole('admin_dinas'), null);
+  assert.equal(normalizeUsernameInput(' @60302772 '), '60302772');
+});
+
+test('findMatchingSheetOperator matches username, schoolId, bare NPSN key, @prefix, and ignores admin_dinas', () => {
   const sheetOps = [
     {
       username: 'admin',
@@ -59,8 +71,8 @@ test('findMatchingSheetOperator matches username, schoolId, and NPSN and ignores
       username: '60301780',
       email: 'ops@sdn03.sch.id',
       nama: 'Operator SDN 03',
-      peran: 'operator_sekolah',
-      schoolId: 'sch-60301780',
+      peran: 'Operator Sekolah',
+      schoolId: '60301780',
       npsn: '60301780',
       aktif: true,
       passwordHash: FAKE_HASH,
@@ -78,14 +90,15 @@ test('findMatchingSheetOperator matches username, schoolId, and NPSN and ignores
     null
   );
 
-  // Matches valid school operator
+  // Matches valid school operator with @ prefix and sch- prefix equivalence
   const found = findMatchingSheetOperator(sheetOps, {
-    username: '60301780',
+    username: '@60301780',
     schoolId: 'SCH-60301780',
     npsn: '60301780',
   });
   assert.ok(found);
   assert.equal(found.username, '60301780');
+  assert.equal(found.peran, 'operator_sekolah');
   assert.equal(found.passwordHash, FAKE_HASH);
 
   // Rejects mismatched schoolId
@@ -97,6 +110,72 @@ test('findMatchingSheetOperator matches username, schoolId, and NPSN and ignores
     }),
     null
   );
+});
+
+test('evaluateSheetRegisterAuth distinguishes outdated Code.gs, unsynced operator, missing hash, and bad password', () => {
+  const outdated = evaluateSheetRegisterAuth({
+    sheetOperators: undefined,
+    sheetOp: null,
+    hasSchoolDataInSheet: true,
+    verifyPasswordFn: () => false,
+  });
+  assert.equal(outdated.ok, false);
+  if (!outdated.ok) {
+    assert.equal(outdated.status, 409);
+    assert.equal(outdated.code, 'outdated_script');
+  }
+
+  const unsynced = evaluateSheetRegisterAuth({
+    sheetOperators: [],
+    sheetOp: null,
+    hasSchoolDataInSheet: true,
+    verifyPasswordFn: () => false,
+  });
+  assert.equal(unsynced.ok, false);
+  if (!unsynced.ok) {
+    assert.equal(unsynced.status, 409);
+    assert.equal(unsynced.code, 'operator_not_synced');
+  }
+
+  const noHashOp = findMatchingSheetOperator(
+    [{ username: '60302772', peran: 'operator_sekolah', schoolId: 'sch-60302772', npsn: '60302772', aktif: true }],
+    { username: '60302772', schoolId: 'sch-60302772', npsn: '60302772' }
+  );
+  const missingHash = evaluateSheetRegisterAuth({
+    sheetOperators: [noHashOp],
+    sheetOp: noHashOp,
+    hasSchoolDataInSheet: true,
+    verifyPasswordFn: () => false,
+  });
+  assert.equal(missingHash.ok, false);
+  if (!missingHash.ok) {
+    assert.equal(missingHash.status, 409);
+    assert.equal(missingHash.code, 'missing_password_hash');
+  }
+
+  const fullOp = findMatchingSheetOperator(
+    [{ username: '60302772', peran: 'operator_sekolah', schoolId: 'sch-60302772', npsn: '60302772', aktif: true, passwordHash: FAKE_HASH, passwordSalt: FAKE_SALT }],
+    { username: '60302772', schoolId: 'sch-60302772', npsn: '60302772' }
+  );
+  const wrongPass = evaluateSheetRegisterAuth({
+    sheetOperators: [fullOp],
+    sheetOp: fullOp,
+    hasSchoolDataInSheet: true,
+    verifyPasswordFn: () => false,
+  });
+  assert.equal(wrongPass.ok, false);
+  if (!wrongPass.ok) {
+    assert.equal(wrongPass.status, 401);
+    assert.equal(wrongPass.code, 'invalid_credentials');
+  }
+
+  const okRes = evaluateSheetRegisterAuth({
+    sheetOperators: [fullOp],
+    sheetOp: fullOp,
+    hasSchoolDataInSheet: true,
+    verifyPasswordFn: (s, h) => s === FAKE_SALT && h === FAKE_HASH,
+  });
+  assert.equal(okRes.ok, true);
 });
 
 test('mergeSheetOperatorsIntoLocal imports hashed operators, preserves local hashes, and never escalates admin', () => {

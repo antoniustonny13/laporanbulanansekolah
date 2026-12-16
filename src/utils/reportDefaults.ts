@@ -11,7 +11,7 @@ import type {
   SiswaTingkatRow,
   SuratPengantar,
   TendikRow,
-} from '../types/report';
+} from '../types/report.ts';
 
 export interface RegisteredSchoolSignatories {
   namaKepalaSekolah?: string;

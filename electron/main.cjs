@@ -26,6 +26,33 @@ function resolveResourcePath(relativePath) {
   return path.join(__dirname, '..', relativePath);
 }
 
+function loadDefaultSheetWebAppUrl(dataDir) {
+  const candidates = [
+    path.join(dataDir, 'simlapor-config.json'),
+    path.join(path.dirname(app.getPath('exe')), 'simlapor-config.json'),
+    path.join(__dirname, 'runtime-config.json'),
+    resolveResourcePath(path.join('electron', 'runtime-config.json')),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const rawUrl = String(parsed?.sheetWebAppUrl || parsed?.webAppUrl || '').trim();
+      if (!rawUrl) continue;
+      const u = new URL(rawUrl);
+      if (
+        u.protocol === 'https:' &&
+        ['script.google.com', 'script.googleusercontent.com'].includes(u.hostname.toLowerCase())
+      ) {
+        return u.toString();
+      }
+    } catch {
+      // Ignore malformed optional config file
+    }
+  }
+  return '';
+}
+
 async function bootEmbeddedServer() {
   const dataDir = path.join(app.getPath('userData'), 'data');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -39,6 +66,13 @@ async function bootEmbeddedServer() {
   process.env.SIMLAPOR_DIST_DIR = distDir;
   process.env.HOST = '127.0.0.1';
   process.env.PORT = '0';
+
+  if (!process.env.SIMLAPOR_SHEET_WEBAPP_URL) {
+    const bundledUrl = loadDefaultSheetWebAppUrl(dataDir);
+    if (bundledUrl) {
+      process.env.SIMLAPOR_SHEET_WEBAPP_URL = bundledUrl;
+    }
+  }
 
   const { startServer } = require(serverEntry);
   const started = await startServer();

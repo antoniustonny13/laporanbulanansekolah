@@ -12,8 +12,8 @@ import {
   calcSiswaTingkatTotals,
   createEmptySuratPengantar,
   formatPeriodeLabel,
-} from '../types/report';
-import { toNum } from './numericInput';
+} from '../types/report.ts';
+import { toNum } from './numericInput.ts';
 
 export interface PeriodPayloadShape {
   periode: string;

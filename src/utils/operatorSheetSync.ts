@@ -1,6 +1,6 @@
-import { type JenjangSekolah, type OperatorAccount, type UserRole } from '../types/report';
-import { deriveSchoolId, normalizeJenjang } from './schoolScope';
-import { normalizeNpsnInput, normalizeSchoolIdInput } from './sheetSyncProgress';
+import { type JenjangSekolah, type OperatorAccount, type UserRole } from '../types/report.ts';
+import { deriveSchoolId, normalizeJenjang } from './schoolScope.ts';
+import { normalizeNpsnInput, normalizeSchoolIdInput } from './sheetSyncProgress.ts';
 
 export interface StoredOperatorLike extends OperatorAccount {
   passwordHash: string;
@@ -32,9 +32,56 @@ const SCHOOL_SYNC_ROLES: UserRole[] = [
   'operator_sarpras',
 ];
 
-function sanitizeSyncRole(raw: unknown): UserRole | null {
-  const val = String(raw || '').trim() as UserRole;
-  return SCHOOL_SYNC_ROLES.includes(val) ? val : null;
+export function normalizeUsernameInput(raw: unknown): string {
+  return String(raw || '').trim().replace(/^@+/, '').toLowerCase();
+}
+
+export function sanitizeSyncRole(raw: unknown): UserRole | null {
+  const val = String(raw || '').trim();
+  if (!val) return null;
+  const lower = val.toLowerCase().replace(/\s+/g, ' ');
+  if (
+    lower === 'admin_dinas' ||
+    lower === 'admin' ||
+    lower.includes('admin dinas') ||
+    lower.includes('koordinator')
+  ) {
+    return null;
+  }
+  if (SCHOOL_SYNC_ROLES.includes(lower as UserRole)) {
+    return lower as UserRole;
+  }
+  if (lower.includes('kepala') || lower === 'kepsek') {
+    return 'kepala_sekolah';
+  }
+  if (lower.includes('sarpras') || lower.includes('sapras')) {
+    return 'operator_sarpras';
+  }
+  if (lower.includes('operator')) {
+    return 'operator_sekolah';
+  }
+  return null;
+}
+
+function isSameSchoolIdentity(
+  opSchoolId: string,
+  opNpsn: string,
+  querySchoolId: string,
+  queryNpsn: string
+): boolean {
+  const stripSch = (v: string) => v.replace(/^sch-/, '');
+  const opCore = stripSch(opSchoolId);
+  const queryCore = stripSch(querySchoolId);
+
+  if (opSchoolId && querySchoolId) {
+    if (opSchoolId === querySchoolId) return true;
+    if (opCore && queryCore && opCore === queryCore) return true;
+    return false;
+  }
+  if (opNpsn && queryNpsn) {
+    return opNpsn === queryNpsn;
+  }
+  return true;
 }
 
 /**
@@ -49,7 +96,7 @@ export function serializeOperatorForSheet(
   if (!role || !op.schoolId) return null;
   return {
     id: op.id,
-    username: String(op.username || '').trim().toLowerCase(),
+    username: normalizeUsernameInput(op.username),
     email: String(op.email || '').trim().toLowerCase(),
     nama: String(op.nama || '').trim(),
     peran: role,
@@ -88,7 +135,7 @@ export function findMatchingSheetOperator(
   query: { username: string; schoolId: string; npsn: string }
 ): SheetOperatorRecord | null {
   if (!Array.isArray(sheetOperators)) return null;
-  const cleanUser = String(query.username || '').trim().toLowerCase();
+  const cleanUser = normalizeUsernameInput(query.username);
   const cleanSchoolId = normalizeSchoolIdInput(query.schoolId);
   const cleanNpsn = normalizeNpsnInput(query.npsn);
   if (!cleanUser || !cleanSchoolId) return null;
@@ -99,7 +146,7 @@ export function findMatchingSheetOperator(
     const role = sanitizeSyncRole(rec.peran);
     if (!role) continue; // Never match admin_dinas from external sheet
 
-    const opUser = String(rec.username || '').trim().toLowerCase();
+    const opUser = normalizeUsernameInput(rec.username);
     const opEmail = String(rec.email || '').trim().toLowerCase();
     if (opUser !== cleanUser && (!opEmail || opEmail !== cleanUser)) continue;
 
@@ -107,7 +154,7 @@ export function findMatchingSheetOperator(
     const opSchoolId = normalizeSchoolIdInput(
       String(rec.schoolId || '') || (opNpsn ? `sch-${opNpsn}` : '')
     );
-    if (opSchoolId && opSchoolId !== cleanSchoolId) continue;
+    if (!isSameSchoolIdentity(opSchoolId, opNpsn, cleanSchoolId, cleanNpsn)) continue;
     if (cleanNpsn && opNpsn && opNpsn !== cleanNpsn) continue;
 
     return {
@@ -116,7 +163,7 @@ export function findMatchingSheetOperator(
       email: opEmail || `${opUser}@satdik.sch.id`,
       nama: String(rec.nama || opUser).trim(),
       peran: role,
-      schoolId: opSchoolId || cleanSchoolId,
+      schoolId: cleanSchoolId || opSchoolId,
       jenjang: rec.jenjang ? normalizeJenjang(String(rec.jenjang), String(rec.namaSekolah || '')) : undefined,
       npsn: String(rec.npsn || query.npsn || '').trim(),
       namaSekolah: String(rec.namaSekolah || '').trim(),
@@ -130,6 +177,86 @@ export function findMatchingSheetOperator(
     };
   }
   return null;
+}
+
+export type RegisterPullAuthCheckResult =
+  | { ok: true; sheetOp: SheetOperatorRecord }
+  | { ok: false; status: number; code: string; error: string; countAsFailedAttempt: boolean };
+
+/**
+ * Evaluates a pulled Google Sheet response when local credentials are absent or stale.
+ * Produces clear operational diagnostics (outdated Apps Script, unsynced operator,
+ * missing encrypted password hash) without ever allowing unauthenticated access.
+ */
+export function evaluateSheetRegisterAuth(params: {
+  sheetOperators: unknown;
+  sheetOp: SheetOperatorRecord | null;
+  hasSchoolDataInSheet: boolean;
+  verifyPasswordFn: (salt: string, hash: string) => boolean;
+}): RegisterPullAuthCheckResult {
+  if (!Array.isArray(params.sheetOperators)) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'outdated_script',
+      countAsFailedAttempt: false,
+      error:
+        'Skrip Google Apps Script (Code.gs) di Google Sheet masih versi lama sehingga belum mengirim data akun operator. Minta Admin Dinas memperbarui Code.gs (Terapkan → Kelola deployment → Edit → Versi baru) lalu klik "Sinkronkan Akun ke Sheet" di Manajemen Pengguna.',
+    };
+  }
+
+  if (!params.sheetOp) {
+    if (params.sheetOperators.length === 0 && params.hasSchoolDataInSheet) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'operator_not_synced',
+        countAsFailedAttempt: false,
+        error:
+          'Data sekolah ditemukan di Google Sheet, namun akun operator sekolah ini belum tersimpan di Google Sheet. Minta Admin Dinas mendaftarkan akun operator sekolah ini di menu Manajemen Pengguna lalu klik "Sinkronkan Akun ke Sheet".',
+      };
+    }
+    return {
+      ok: false,
+      status: 401,
+      code: 'invalid_credentials',
+      countAsFailedAttempt: true,
+      error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
+    };
+  }
+
+  if (!hasStoredPasswordHash(params.sheetOp)) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'missing_password_hash',
+      countAsFailedAttempt: true,
+      error:
+        'Akun operator ditemukan di Google Sheet, namun kata sandi terenkripsi belum tersimpan di database Google Sheet. Minta Admin Dinas memperbarui skrip Code.gs di Google Sheet lalu klik "Sinkronkan Akun ke Sheet" pada Manajemen Pengguna.',
+    };
+  }
+
+  if (!params.verifyPasswordFn(params.sheetOp.passwordSalt!, params.sheetOp.passwordHash!)) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'invalid_credentials',
+      countAsFailedAttempt: true,
+      error: 'Username atau kata sandi tidak sesuai dengan akun yang didaftarkan Admin.',
+    };
+  }
+
+  if (!params.sheetOp.aktif) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'inactive_account',
+      countAsFailedAttempt: false,
+      error: 'Akun operator ini sedang dinonaktifkan. Hubungi Admin Dinas / Koordinator.',
+    };
+  }
+
+  return { ok: true, sheetOp: params.sheetOp };
 }
 
 /**
@@ -160,7 +287,7 @@ export function mergeSheetOperatorsIntoLocal(
     const role = sanitizeSyncRole(rec.peran);
     if (!role) continue; // Strict boundary: never import admin_dinas from Google Sheet
 
-    const cleanUser = String(rec.username || '').trim().toLowerCase();
+    const cleanUser = normalizeUsernameInput(rec.username);
     if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) continue;
 
     const incomingHash = typeof rec.passwordHash === 'string' ? rec.passwordHash.trim() : '';

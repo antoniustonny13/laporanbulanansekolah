@@ -8,6 +8,7 @@ import {
 import { formatNullableCell, toNum } from '../utils/numericInput';
 import { resolveReportSignatories } from '../utils/reportDefaults';
 import { computeLogoFitBox, normalizeLogoUrl } from '../utils/logoUrl';
+import { buildKopLaporanLines } from '../utils/kopLaporan';
 import { fetchLogoDataUrl } from './apiClient';
 
 export type ExportSectionKey =
@@ -123,48 +124,45 @@ function addInstitutionalHeader(
   logos?: PdfKopLogos
 ) {
   const pageWidth = doc.internal.pageSize.getWidth();
-  const id = report.identitas;
-  const schoolName = (id.namaSekolah || 'SATUAN PENDIDIKAN').toUpperCase();
-  const addressParts = [
-    id.alamatJalan,
-    id.desaKelurahan ? `Desa/Kel. ${id.desaKelurahan}` : '',
-    id.kecamatan ? `Kec. ${id.kecamatan}` : '',
-    id.kabupatenKota,
-    id.kodePos ? `Kode Pos ${id.kodePos}` : '',
-  ].filter(Boolean);
+  const kop = buildKopLaporanLines(report.identitas, {
+    fallbackSchoolName: 'SATUAN PENDIDIKAN',
+    metaSeparator: '  |  ',
+  });
 
   const hasAnyLogo = Boolean(logos?.pemda || logos?.sekolah);
-  const textMaxWidth = hasAnyLogo ? pageWidth - 68 : pageWidth - 28;
-  let textY = 13.5;
+  const textMaxWidth = hasAnyLogo ? pageWidth - 80 : pageWidth - 28;
+  let textY = 12;
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  const nameLines = doc.splitTextToSize(schoolName, textMaxWidth) as string[];
+  doc.setFontSize(10);
+  doc.text(kop.pemerintah, pageWidth / 2, textY, { align: 'center' });
+  textY += 4.2;
+
+  doc.setFontSize(11);
+  doc.text(kop.dinas, pageWidth / 2, textY, { align: 'center' });
+  textY += 4.6;
+
+  doc.setFontSize(12.5);
+  const nameLines = doc.splitTextToSize(kop.namaSekolah, textMaxWidth) as string[];
   doc.text(nameLines, pageWidth / 2, textY, { align: 'center' });
   textY += nameLines.length * 4.8;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  const subline = [
-    id.npsn ? `NPSN: ${id.npsn}` : '',
-    id.statusSekolah ? `Status: ${id.statusSekolah}` : '',
-    id.akreditasi ? `Akreditasi: ${id.akreditasi}` : '',
-  ]
-    .filter(Boolean)
-    .join('  |  ');
-  if (subline) {
-    doc.text(subline, pageWidth / 2, textY, { align: 'center' });
-    textY += 4.3;
-  }
-  if (addressParts.length > 0) {
-    const addrLines = doc.splitTextToSize(addressParts.join(', '), textMaxWidth) as string[];
+  doc.setFontSize(8);
+  if (kop.alamat) {
+    const addrLines = doc.splitTextToSize(kop.alamat, textMaxWidth) as string[];
     doc.text(addrLines, pageWidth / 2, textY, { align: 'center' });
-    textY += addrLines.length * 3.8;
+    textY += addrLines.length * 3.6;
+  }
+  if (kop.metaLine) {
+    doc.text(kop.metaLine, pageWidth / 2, textY, { align: 'center' });
+    textY += 3.8;
   }
 
-  const ruleY = Math.max(26.5, textY + 1.5);
-  const logoBoxSize = 16;
-  const logoTop = Math.max(8, (ruleY - 2 - logoBoxSize) / 2 + 4);
+  const ruleY = Math.max(33, textY + 1.2);
+  const logoBoxSize = 20;
+  const headerTop = 9;
+  const logoTop = Math.max(headerTop, headerTop + (ruleY - 2 - headerTop - logoBoxSize) / 2);
 
   if (logos?.pemda) {
     const fit = computeLogoFitBox(logos.pemda.width, logos.pemda.height, logoBoxSize, logoBoxSize);
@@ -695,47 +693,45 @@ function renderSuratPengantar(doc: jsPDF, report: MonthlyReportData, logos?: Pdf
   const sp = report.suratPengantar;
 
   // Official Kop Surat
+  const kop = buildKopLaporanLines(id, {
+    fallbackSchoolName: 'NAMA SATUAN PENDIDIKAN',
+    includeProvinsi: true,
+    metaSeparator: '  |  ',
+  });
   const hasAnyLogo = Boolean(logos?.pemda || logos?.sekolah);
-  const textMaxWidth = hasAnyLogo ? pageWidth - 80 : pageWidth - 36;
-  let kopY = 17.5;
+  const textMaxWidth = hasAnyLogo ? pageWidth - 88 : pageWidth - 36;
+  let kopY = 13.5;
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  const titleLines = doc.splitTextToSize(
-    (id.namaSekolah || 'NAMA SATUAN PENDIDIKAN').toUpperCase(),
-    textMaxWidth
-  ) as string[];
+  doc.setFontSize(11);
+  doc.text(kop.pemerintah, pageWidth / 2, kopY, { align: 'center' });
+  kopY += 4.6;
+
+  doc.setFontSize(12);
+  doc.text(kop.dinas, pageWidth / 2, kopY, { align: 'center' });
+  kopY += 5.0;
+
+  doc.setFontSize(13.5);
+  const titleLines = doc.splitTextToSize(kop.namaSekolah, textMaxWidth) as string[];
   doc.text(titleLines, pageWidth / 2, kopY, { align: 'center' });
   kopY += titleLines.length * 5.2;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  const addr = [
-    id.alamatJalan,
-    id.desaKelurahan ? `Desa/Kel. ${id.desaKelurahan}` : '',
-    id.kecamatan ? `Kec. ${id.kecamatan}` : '',
-    id.kabupatenKota,
-    id.provinsi,
-    id.kodePos ? `Kode Pos ${id.kodePos}` : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
-  if (addr) {
-    const addrLines = doc.splitTextToSize(addr, textMaxWidth) as string[];
+  doc.setFontSize(8.5);
+  if (kop.alamat) {
+    const addrLines = doc.splitTextToSize(kop.alamat, textMaxWidth) as string[];
     doc.text(addrLines, pageWidth / 2, kopY, { align: 'center' });
-    kopY += addrLines.length * 4.2;
+    kopY += addrLines.length * 3.9;
   }
-  doc.text(
-    `NPSN: ${id.npsn || '-'}  |  Status: ${id.statusSekolah}  |  Akreditasi: ${id.akreditasi}`,
-    pageWidth / 2,
-    kopY,
-    { align: 'center' }
-  );
-  kopY += 4;
+  if (kop.metaLine) {
+    doc.text(kop.metaLine, pageWidth / 2, kopY, { align: 'center' });
+    kopY += 4.0;
+  }
 
-  const ruleY = Math.max(32, kopY);
-  const logoBoxSize = 18;
-  const logoTop = Math.max(11, (ruleY - 2 - logoBoxSize) / 2 + 4.5);
+  const ruleY = Math.max(36, kopY + 1.2);
+  const logoBoxSize = 22;
+  const kopTop = 10;
+  const logoTop = Math.max(kopTop, kopTop + (ruleY - 2 - kopTop - logoBoxSize) / 2);
 
   if (logos?.pemda) {
     const fit = computeLogoFitBox(logos.pemda.width, logos.pemda.height, logoBoxSize, logoBoxSize);

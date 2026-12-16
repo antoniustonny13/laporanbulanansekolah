@@ -12,6 +12,7 @@ import { TablePagination, useTablePagination } from './TablePagination';
 import { resolveReportSignatories } from '../utils/reportDefaults';
 import { SchoolLogoImage } from './SchoolLogoImage';
 import { normalizeLogoUrl } from '../utils/logoUrl';
+import { buildKopLaporanLines } from '../utils/kopLaporan';
 
 interface SuratPengantarViewProps {
   report: MonthlyReportData;
@@ -66,15 +67,10 @@ export function SuratPengantarView({
   const inputClass =
     'w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-600';
 
-  const addressLine = [
-    id.alamatJalan,
-    id.desaKelurahan ? `Desa/Kel. ${id.desaKelurahan}` : '',
-    id.kecamatan ? `Kec. ${id.kecamatan}` : '',
-    id.kabupatenKota,
-    id.kodePos ? `Kode Pos ${id.kodePos}` : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
+  const kop = buildKopLaporanLines(id, {
+    fallbackSchoolName: 'NAMA SATUAN PENDIDIKAN',
+    metaSeparator: ' · ',
+  });
 
   if (isAggregateView) {
     return (
@@ -411,7 +407,7 @@ export function SuratPengantarView({
                 className="pb-3 border-b-2 border-slate-900 flex items-center gap-3"
               >
                 {hasAnyLogo && (
-                  <div className="w-14 h-14 shrink-0 flex items-center justify-center">
+                  <div className="w-16 h-16 shrink-0 flex items-center justify-center">
                     {hasPemda && (
                       <SchoolLogoImage
                         logoUrl={id.logoPemdaUrl}
@@ -423,16 +419,20 @@ export function SuratPengantarView({
                   </div>
                 )}
                 <div className="flex-1 text-center space-y-0.5 min-w-0">
-                  <h3 className="text-base font-bold uppercase tracking-wide">
-                    {id.namaSekolah || 'NAMA SATUAN PENDIDIKAN'}
-                  </h3>
-                  {addressLine && <p className="text-xs text-slate-600">{addressLine}</p>}
-                  <p className="text-[11px] text-slate-500 font-mono">
-                    NPSN: {id.npsn || '-'} · Status: {id.statusSekolah} · Akreditasi: {id.akreditasi}
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-800 leading-tight">
+                    {kop.pemerintah}
                   </p>
+                  <p className="text-sm font-bold uppercase tracking-wide text-slate-900 leading-tight">
+                    {kop.dinas}
+                  </p>
+                  <h3 className="text-base font-extrabold uppercase tracking-wide text-slate-900 leading-snug">
+                    {kop.namaSekolah}
+                  </h3>
+                  {kop.alamat && <p className="text-xs text-slate-600">{kop.alamat}</p>}
+                  <p className="text-[11px] text-slate-500 font-mono">{kop.metaLine}</p>
                 </div>
                 {hasAnyLogo && (
-                  <div className="w-14 h-14 shrink-0 flex items-center justify-center">
+                  <div className="w-16 h-16 shrink-0 flex items-center justify-center">
                     {hasSekolah && (
                       <SchoolLogoImage
                         logoUrl={id.logoUrl}
