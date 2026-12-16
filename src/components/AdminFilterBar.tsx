@@ -44,15 +44,15 @@ export function AdminFilterBar({
   return (
     <div
       data-testid="admin-filter-bar"
-      className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+      className="bg-white border border-slate-200/90 rounded-xl p-4 space-y-3 shadow-2xs"
     >
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 mr-1 whitespace-nowrap">
-            <Filter className="w-3.5 h-3.5 text-blue-700" />
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F2544] mr-1 whitespace-nowrap">
+            <Filter className="w-3.5 h-3.5 text-[#154c8a]" />
             Filter Jenjang:
           </span>
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#f0f4fa] rounded-lg border border-slate-200/80">
             {jenjangTabs.map((tab) => {
               const active = activeJenjang === tab.id;
               return (
@@ -63,14 +63,14 @@ export function AdminFilterBar({
                   onClick={() => onChangeJenjang(tab.id)}
                   className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? 'bg-blue-700 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
+                      ? 'bg-[#0F2544] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-[#0F2544] hover:bg-white/90'
                   }`}
                 >
                   {tab.label}{' '}
                   <span
                     className={`font-mono text-[11px] ml-0.5 ${
-                      active ? 'text-blue-100' : 'text-slate-400'
+                      active ? 'text-teal-300' : 'text-slate-400'
                     }`}
                   >
                     ({tab.count})
@@ -89,7 +89,7 @@ export function AdminFilterBar({
               data-testid="admin-school-select"
               value={activeSchoolId}
               onChange={(e) => onChangeSchool(e.target.value)}
-              className="w-full xl:w-60 px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 truncate"
+              className="w-full xl:w-60 px-3 py-1.5 text-xs font-medium bg-[#f7f9fc] border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#154c8a] truncate"
             >
               <option value="ALL">
                 Semua Sekolah {activeJenjang === 'ALL' ? '(Rekap)' : `${activeJenjang} (Rekap)`} ({filteredSchools.length})
@@ -108,7 +108,7 @@ export function AdminFilterBar({
               type="button"
               data-testid="btn-buka-pengisian"
               onClick={onOpenDataEntry}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#154c8a] hover:bg-[#103b6d] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PenSquare className="w-3.5 h-3.5" />
               Buka Pengisian Data
@@ -120,7 +120,7 @@ export function AdminFilterBar({
               type="button"
               data-testid="btn-tambah-sekolah"
               onClick={onOpenNewSchool}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0d7a6c] bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Tambah Sekolah
@@ -145,7 +145,7 @@ export function AdminFilterBar({
           {selectedSchool ? (
             <span>
               Mode input aktif untuk:{' '}
-              <strong className="text-slate-900">{selectedSchool.namaSekolah}</strong>{' '}
+              <strong className="text-[#0F2544]">{selectedSchool.namaSekolah}</strong>{' '}
               <span className="font-mono text-slate-500">
                 (Jenjang {selectedSchool.jenjang} · NPSN: {selectedSchool.npsn || '-'} · ID:{' '}
                 {selectedSchool.schoolId})
@@ -154,7 +154,7 @@ export function AdminFilterBar({
           ) : (
             <span>
               Mode rekap gabungan{' '}
-              <strong className="text-slate-900">
+              <strong className="text-[#0F2544]">
                 {activeJenjang === 'ALL' ? 'Seluruh Jenjang (SD, SMP, SMA, SMK)' : `Jenjang ${activeJenjang}`}
               </strong>{' '}
               — klik <strong>Buka Pengisian Data</strong> atau pilih sekolah untuk langsung mengisi laporan.
@@ -163,7 +163,7 @@ export function AdminFilterBar({
         </div>
         <div className="font-mono tabular-nums text-slate-700">
           Status Input Periode Ini:{' '}
-          <strong className="text-emerald-700">{submittedCount}</strong> / {filteredSchools.length}{' '}
+          <strong className="text-[#0d7a6c]">{submittedCount}</strong> / {filteredSchools.length}{' '}
           sekolah
         </div>
       </div>

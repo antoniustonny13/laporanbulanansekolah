@@ -57,6 +57,7 @@ import {
   resolveRegisterSheetUrl,
 } from './src/utils/desktopRegistration.ts';
 import { validateSelfRegistrationInput } from './src/utils/operatorRegistration.ts';
+import { resolveFrontendServeMode } from './src/utils/serverMode.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
@@ -2754,9 +2755,22 @@ export async function startServer() {
     }
   });
 
-  // Mount Vite in dev or serve static dist in production / Cloud Run
-  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
-  if (!isProd) {
+  // Mount Vite in dev (including AI Studio dev previews where K_SERVICE is set)
+  // or serve static dist in production / Cloud Run / Electron when dist/index.html exists
+  const distDir = path.resolve(
+    process.env.SIMLAPOR_DIST_DIR || path.resolve(process.cwd(), 'dist')
+  );
+  const distIndexPath = path.resolve(distDir, 'index.html');
+  const hasDistIndex = fs.existsSync(distIndexPath);
+  const serveMode = resolveFrontendServeMode({
+    nodeEnv: process.env.NODE_ENV,
+    kService: process.env.K_SERVICE,
+    simlaporDistDir: process.env.SIMLAPOR_DIST_DIR,
+    simlaporEmbedded: process.env.SIMLAPOR_EMBEDDED,
+    hasDistIndex,
+  });
+
+  if (serveMode === 'vite') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2764,12 +2778,14 @@ export async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(
-      process.env.SIMLAPOR_DIST_DIR || path.resolve(process.cwd(), 'dist')
-    );
+    if (!hasDistIndex) {
+      throw new Error(
+        `Berkas frontend tidak ditemukan di ${distIndexPath}. Jalankan "npm run build" terlebih dahulu.`
+      );
+    }
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(distDir, 'index.html'));
+      res.sendFile(distIndexPath);
     });
   }
 

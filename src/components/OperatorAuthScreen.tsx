@@ -29,6 +29,7 @@ import {
 } from '../services/apiClient';
 import { suggestSchoolIdFromNpsn } from '../utils/sheetSyncProgress';
 import { SELF_REGISTER_ROLES } from '../utils/operatorRegistration';
+import type { LoginPopupSource } from '../utils/loginPopup';
 
 interface OperatorAuthScreenProps {
   needsSetup: boolean;
@@ -38,7 +39,7 @@ interface OperatorAuthScreenProps {
   notice: string | null;
   onAuthenticated: (
     user: OperatorAccount,
-    opts?: { initialSection?: NavSection; welcomeToast?: string }
+    opts?: { initialSection?: NavSection; welcomeToast?: string; source?: LoginPopupSource }
   ) => void;
   onRegistrationComplete: (schoolName?: string) => void;
 }
@@ -109,7 +110,7 @@ export function OperatorAuthScreen({
     setIsSubmitting(true);
     try {
       const res = await loginOperator(identifier, password);
-      onAuthenticated(res.user);
+      onAuthenticated(res.user, { source: 'login' });
     } catch (err: any) {
       setError(err?.message || 'Gagal masuk. Periksa kembali username dan kata sandi.');
     } finally {
@@ -149,10 +150,11 @@ export function OperatorAuthScreen({
       onRegistrationComplete(res.user.namaSekolah);
       // Immediately log into the workspace on Identitas Sekolah so the operator can start entering data right away
       onAuthenticated(res.user, {
+        source: 'register',
         initialSection: res.user.peran === 'operator_sarpras' ? 'sapras' : 'identitas',
         welcomeToast: res.sheetSynced
-          ? `Pendaftaran berhasil dan akun tersimpan ke Google Sheet. Silakan lengkapi data ${res.user.namaSekolah || 'sekolah'}.`
-          : `Pendaftaran berhasil! Anda langsung masuk sebagai ${res.user.nama} — silakan mulai mengisi data sekolah.`,
+          ? `Akun juga otomatis tersimpan ke database Google Sheet. Silakan lengkapi data ${res.user.namaSekolah || 'sekolah'}.`
+          : `Anda langsung masuk sebagai ${res.user.nama} — silakan mulai mengisi data sekolah.`,
       });
     } catch (err: any) {
       setError(err?.message || 'Pendaftaran gagal. Periksa kembali data yang Anda masukkan.');
@@ -182,7 +184,7 @@ export function OperatorAuthScreen({
         npsn: setupNpsn,
         namaSekolah: setupSekolah,
       });
-      onAuthenticated(res.user);
+      onAuthenticated(res.user, { source: 'setup' });
     } catch (err: any) {
       setError(err?.message || 'Gagal membuat akun Admin pertama.');
     } finally {
@@ -191,21 +193,26 @@ export function OperatorAuthScreen({
   };
 
   const inputClass =
-    'w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600';
+    'w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#154c8a] focus:border-[#154c8a] transition-colors';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="min-h-screen bg-gradient-to-b from-[#eef3f9] via-[#f4f7fb] to-[#f8fafc] text-slate-900 flex flex-col">
+      <header className="bg-[#0F2544] text-white border-b border-white/10">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display">
-            SIMLAPOR Satdik
-          </span>
-          <div className="hidden md:flex items-center gap-6 text-sm text-slate-600">
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-teal-400/15 border border-teal-300/25 text-teal-300 flex items-center justify-center shrink-0">
+              <Building2 className="w-4 h-4" />
+            </div>
+            <span className="text-lg font-bold tracking-tight text-white font-display">
+              SIMLAPOR Satdik
+            </span>
+          </div>
+          <div className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300">
             <span className="whitespace-nowrap shrink-0">Multi-User Operator</span>
             <span className="whitespace-nowrap shrink-0">Sinkronisasi Google Sheet</span>
             <span className="whitespace-nowrap shrink-0">Ekspor PDF A–E</span>
           </div>
-          <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+          <span className="text-xs font-medium text-teal-200 whitespace-nowrap shrink-0">
             {schoolName || 'Portal Operator Satuan Pendidikan'}
           </span>
         </div>
@@ -215,10 +222,10 @@ export function OperatorAuthScreen({
         <div className="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           {/* Left Context Column */}
           <div className="lg:col-span-5 space-y-6">
-            <div className="text-xs font-medium text-blue-700 tracking-wide">
+            <div className="text-xs font-semibold text-[#0d7a6c] tracking-wide">
               Sistem Laporan Bulanan Satuan Pendidikan
             </div>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15]">
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#0F2544] leading-[1.15]">
               Rekapitulasi Laporan Bulanan Sekolah dengan Akses Peran Operator
             </h1>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
@@ -227,38 +234,46 @@ export function OperatorAuthScreen({
               sekolah dan langsung masuk untuk mengisi laporan bulanan.
             </p>
 
-            <div className="pt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 border-t border-slate-200">
+            <div className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 border-t border-slate-200/90">
               <div className="flex items-start gap-3">
-                <ShieldCheck className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+                <div className="w-8 h-8 rounded-lg bg-[#0F2544]/8 text-[#154c8a] flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">Pendaftaran Mandiri</h2>
+                  <h2 className="text-sm font-semibold text-[#0F2544]">Pendaftaran Mandiri</h2>
                   <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                     Operator Sekolah, Kepala Sekolah, dan Sarpras langsung daftar dan masuk tanpa menunggu pembuatan akun.
                   </p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
-                <FileSpreadsheet className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+                <div className="w-8 h-8 rounded-lg bg-teal-600/10 text-[#0d7a6c] flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-4 h-4" />
+                </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">Sinkronisasi Google Sheet</h2>
+                  <h2 className="text-sm font-semibold text-[#0F2544]">Sinkronisasi Google Sheet</h2>
                   <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                     Kirim dan tarik 12 tab data serta daftar akun terdaftar langsung dengan Google Sheet Dinas.
                   </p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
-                <BarChart3 className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+                <div className="w-8 h-8 rounded-lg bg-[#0F2544]/8 text-[#154c8a] flex items-center justify-center shrink-0">
+                  <BarChart3 className="w-4 h-4" />
+                </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">Grafik Statistik Bulanan</h2>
+                  <h2 className="text-sm font-semibold text-[#0F2544]">Grafik Statistik Bulanan</h2>
                   <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                     Pantau perkembangan jumlah siswa, komposisi agama, sertifikasi guru, dan kondisi sarpras.
                   </p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
-                <FileText className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+                <div className="w-8 h-8 rounded-lg bg-teal-600/10 text-[#0d7a6c] flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
+                </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">Pusat Unduhan PDF (A–E)</h2>
+                  <h2 className="text-sm font-semibold text-[#0F2544]">Pusat Unduhan PDF (A–E)</h2>
                   <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                     Cetak Surat Pengantar berkop sekolah dan laporan lengkap Bagian A sampai E.
                   </p>
@@ -272,10 +287,10 @@ export function OperatorAuthScreen({
             {needsSetup && authMode !== 'register' ? (
               <form
                 onSubmit={handleSetupSubmit}
-                className="bg-white border border-slate-200 rounded-xl p-7 space-y-5"
+                className="bg-white border border-slate-200/90 rounded-2xl p-7 shadow-sm space-y-5"
               >
-                <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-xs text-emerald-900 leading-relaxed">
+                <div className="rounded-xl bg-teal-50/80 border border-teal-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-teal-950 leading-relaxed">
                     <span className="font-semibold block">Menginstal di Laptop Sekolah?</span>
                     Tidak perlu membuat akun Admin—langsung daftar sebagai Operator Sekolah dan
                     masuk mengisi laporan.
@@ -284,7 +299,7 @@ export function OperatorAuthScreen({
                     type="button"
                     onClick={openRegistrationView}
                     data-testid="first-run-school-registration-btn"
-                    className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer"
+                    className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0d7a6c] hover:bg-[#096055] rounded-lg transition-colors cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4" />
                     <span>Daftar Operator</span>
@@ -292,7 +307,7 @@ export function OperatorAuthScreen({
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#0F2544]/8 text-[#154c8a] flex items-center justify-center shrink-0">
                     <ShieldCheck className="w-5 h-5" />
                   </div>
                   <div>
@@ -412,7 +427,7 @@ export function OperatorAuthScreen({
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#154c8a] hover:bg-[#103b6d] rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
                 >
                   {isSubmitting ? 'Menyiapkan Akun Admin...' : 'Aktifkan Akun Admin & Masuk'}
                 </button>
@@ -420,15 +435,15 @@ export function OperatorAuthScreen({
             ) : authMode === 'register' ? (
               <form
                 onSubmit={handleRegisterSubmit}
-                className="bg-white border border-slate-200 rounded-xl p-7 space-y-4"
+                className="bg-white border border-slate-200/90 rounded-2xl p-7 shadow-sm space-y-4"
                 data-testid="operator-self-registration-form"
               >
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-teal-600/10 text-[#0d7a6c] flex items-center justify-center shrink-0">
                     <Building2 className="w-5 h-5" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">
+                    <h2 className="text-lg font-bold text-[#0F2544]">
                       Daftar / Registrasi Operator Sekolah
                     </h2>
                     <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
@@ -741,7 +756,7 @@ export function OperatorAuthScreen({
                     type="submit"
                     disabled={isSubmitting}
                     data-testid="submit-operator-registration-btn"
-                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#0d7a6c] hover:bg-[#096055] rounded-lg transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4" />
                     <span>
@@ -764,14 +779,14 @@ export function OperatorAuthScreen({
             ) : (
               <form
                 onSubmit={handleLoginSubmit}
-                className="bg-white border border-slate-200 rounded-xl p-8 space-y-5"
+                className="bg-white border border-slate-200/90 rounded-2xl p-8 shadow-sm space-y-5"
               >
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#0F2544]/8 text-[#154c8a] flex items-center justify-center shrink-0">
                     <Lock className="w-5 h-5" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">Masuk Operator Sekolah</h2>
+                    <h2 className="text-lg font-bold text-[#0F2544]">Masuk Operator Sekolah</h2>
                     <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                       Masuk menggunakan username atau email serta kata sandi yang sudah Anda
                       daftarkan.
@@ -839,7 +854,7 @@ export function OperatorAuthScreen({
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                    className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#154c8a] hover:bg-[#103b6d] rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
                   >
                     {isSubmitting ? 'Memverifikasi Akun...' : 'Masuk ke Ruang Kerja'}
                   </button>
@@ -848,7 +863,7 @@ export function OperatorAuthScreen({
                     type="button"
                     onClick={openRegistrationView}
                     data-testid="open-school-registration-btn"
-                    className="w-full py-2.5 px-4 text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 px-4 text-sm font-semibold text-[#0d7a6c] bg-teal-50/90 hover:bg-teal-100/90 border border-teal-200 rounded-lg transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4" />
                     <span>Daftar / Registrasi Operator Sekolah</span>
@@ -868,7 +883,7 @@ export function OperatorAuthScreen({
         </div>
       </main>
 
-      <footer className="border-t border-slate-200 bg-white py-4 px-6 text-center text-xs text-slate-500">
+      <footer className="border-t border-slate-200/80 bg-white/80 py-4 px-6 text-center text-xs text-slate-500">
         SIMLAPOR Satdik · Administrasi Laporan Bulanan Satuan Pendidikan
       </footer>
     </div>

@@ -4,13 +4,20 @@
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-navy-950: #0a1b33;
+  --color-navy-900: #0f2544;
+  --color-navy-800: #163761;
+  --color-brand-primary: #154c8a;
+  --color-brand-primary-hover: #103b6d;
+  --color-brand-teal: #0d7a6c;
+  --color-canvas: #f4f7fb;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     color: #0f172a;
-    background-color: #f8fafc;
+    background-color: #f4f7fb;
   }
 
   h1, h2, h3, h4 {
@@ -25,6 +32,17 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes popupIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

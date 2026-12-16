@@ -61,8 +61,8 @@ interface DashboardViewProps {
 }
 
 const KONDISI_COLORS: Record<string, string> = {
-  Baik: '#16A34A',
-  'Rusak Ringan': '#2563EB',
+  Baik: '#0D9488',
+  'Rusak Ringan': '#154C8A',
   'Rusak Sedang': '#D97706',
   'Rusak Berat': '#DC2626',
 };
@@ -381,19 +381,19 @@ export function DashboardView({
 
       {/* KPI 4-Column Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Siswa Akhir Bulan</span>
             <button
               type="button"
               onClick={() => onNavigate('siswa')}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="text-xs font-semibold text-[#154c8a] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Kelola
             </button>
           </div>
           <div className="mt-3">
-            <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums">
+            <div className="text-3xl font-bold text-[#0F2544] font-mono tabular-nums">
               {siswaTotals.akhir.toLocaleString('id-ID')}
             </div>
             <div className="mt-2 text-xs text-slate-600 flex items-center gap-2 font-mono tabular-nums">
@@ -409,23 +409,23 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Tenaga Pendidik (Guru)</span>
             <button
               type="button"
               onClick={() => onNavigate('guru')}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="text-xs font-semibold text-[#154c8a] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Kelola
             </button>
           </div>
           <div className="mt-3">
-            <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums">
+            <div className="text-3xl font-bold text-[#0F2544] font-mono tabular-nums">
               {report.guru.length.toLocaleString('id-ID')}
             </div>
             <div className="mt-2 text-xs text-slate-600 flex items-center gap-2 font-mono tabular-nums">
-              <span className="text-emerald-700 font-medium">
+              <span className="text-[#0d7a6c] font-semibold">
                 Sertifikasi: {guruTersertifikasi}
               </span>
               <span aria-hidden="true">·</span>
@@ -440,19 +440,19 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Tendik &amp; Indikator Khusus</span>
             <button
               type="button"
               onClick={() => onNavigate('tendik')}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="text-xs font-semibold text-[#154c8a] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Kelola
             </button>
           </div>
           <div className="mt-3">
-            <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums">
+            <div className="text-3xl font-bold text-[#0F2544] font-mono tabular-nums">
               {report.tendik.length.toLocaleString('id-ID')}
             </div>
             <div className="mt-2 text-xs text-slate-600 flex items-center gap-2 font-mono tabular-nums">
@@ -466,24 +466,24 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Prasarana &amp; Sarana</span>
             <button
               type="button"
               onClick={() => onNavigate('sapras')}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="text-xs font-semibold text-[#154c8a] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Kelola
             </button>
           </div>
           <div className="mt-3">
-            <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums">
+            <div className="text-3xl font-bold text-[#0F2544] font-mono tabular-nums">
               {report.saprasRuangan.length.toLocaleString('id-ID')}
               <span className="text-sm font-sans font-normal text-slate-500 ml-1.5">ruang</span>
             </div>
             <div className="mt-2 text-xs text-slate-600 flex items-center gap-2 font-mono tabular-nums">
-              <span className="text-emerald-700 font-medium">Baik: {ruangBaik}</span>
+              <span className="text-[#0d7a6c] font-semibold">Baik: {ruangBaik}</span>
               <span aria-hidden="true">·</span>
               <span className="text-amber-700">
                 Rusak: {report.saprasRuangan.length - ruangBaik}
@@ -699,7 +699,7 @@ export function DashboardView({
                 onClick={onRequestPush}
                 disabled={isSyncing || !canPush}
                 title={!canPush ? 'Peran Anda tidak memiliki izin mengirim perubahan.' : undefined}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#154c8a] hover:bg-[#103b6d] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
               >
                 <UploadCloud className="w-3.5 h-3.5" />
                 Kirim Data ke Sheet
@@ -764,7 +764,7 @@ export function DashboardView({
                     type="monotone"
                     dataKey="akhirTotal"
                     name="Akhir Bulan"
-                    stroke="#1D4ED8"
+                    stroke="#154C8A"
                     fill="#DBEAFE"
                     strokeWidth={2}
                   />
@@ -772,8 +772,8 @@ export function DashboardView({
                     type="monotone"
                     dataKey="masukTotal"
                     name="Masuk"
-                    stroke="#16A34A"
-                    fill="#DCFCE7"
+                    stroke="#0D9488"
+                    fill="#CCFBF1"
                     strokeWidth={2}
                   />
                   <Area
@@ -835,8 +835,8 @@ export function DashboardView({
                     }}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar dataKey="Laki-laki" fill="#1D4ED8" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="Perempuan" fill="#0EA5E9" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Laki-laki" fill="#154C8A" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Perempuan" fill="#0D9488" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -881,7 +881,7 @@ export function DashboardView({
                       fontSize: '12px',
                     }}
                   />
-                  <Bar dataKey="jumlah" name="Jumlah Siswa" fill="#334155" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="jumlah" name="Jumlah Siswa" fill="#0F2544" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
