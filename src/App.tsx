@@ -289,14 +289,17 @@ export default function App() {
     }
   }, [currentUser, periode, adminJenjang, adminSchoolId, handleSessionExpired]);
 
-  const handleAuthenticated = async (user: OperatorAccount) => {
+  const handleAuthenticated = async (
+    user: OperatorAccount,
+    opts?: { initialSection?: NavSection; welcomeToast?: string }
+  ) => {
     const isAdminUser = canViewUserManagement(user.peran);
     const initialJenjang: JenjangFilter = 'ALL';
     const initialSchoolId = isAdminUser ? 'ALL' : user.schoolId || 'ALL';
     setCurrentUser(user);
     setAuthNotice(null);
     setNeedsSetup(false);
-    setActiveSection('dashboard');
+    setActiveSection(opts?.initialSection || 'dashboard');
     setAdminJenjang(initialJenjang);
     setAdminSchoolId(initialSchoolId);
     const bundle = await loadWorkspaceData(periode, {
@@ -314,6 +317,9 @@ export default function App() {
           schoolId: defaultSchoolId,
         });
       }
+    }
+    if (opts?.welcomeToast) {
+      showToast(opts.welcomeToast);
     }
   };
 

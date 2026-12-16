@@ -57,7 +57,12 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     json = { error: text || `HTTP ${res.status}` };
   }
 
-  if (res.status === 401 && url !== '/api/auth/login' && url !== '/api/auth/register-pull') {
+  if (
+    res.status === 401 &&
+    url !== '/api/auth/login' &&
+    url !== '/api/auth/register' &&
+    url !== '/api/auth/register-pull'
+  ) {
     sessionToken = null;
     throw new SessionExpiredError(json?.error);
   }
@@ -116,6 +121,35 @@ export async function loginOperator(
   const res = await apiFetch<{ token: string; user: OperatorAccount }>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ identifier, password }),
+  });
+  setSessionToken(res.token);
+  return res;
+}
+
+export interface SelfRegisterResponse {
+  token: string;
+  user: OperatorAccount;
+  sheetSynced: boolean;
+  sheetSyncWarning?: string;
+}
+
+export async function registerOperator(payload: {
+  username: string;
+  password: string;
+  confirmPassword: string;
+  nama: string;
+  email: string;
+  peran: UserRole;
+  jenjang: JenjangSekolah;
+  npsn: string;
+  namaSekolah: string;
+  schoolId: string;
+  jabatan: string;
+  webAppUrl?: string;
+}): Promise<SelfRegisterResponse> {
+  const res = await apiFetch<SelfRegisterResponse>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
   setSessionToken(res.token);
   return res;
@@ -213,8 +247,22 @@ export interface SyncOperatorsSheetResponse {
   message: string;
 }
 
+export interface PullOperatorsSheetResponse {
+  ok: boolean;
+  pulledCount: number;
+  totalOperators: number;
+  operators: OperatorAccount[];
+  message: string;
+}
+
 export async function syncOperatorsToSheet(): Promise<SyncOperatorsSheetResponse> {
   return apiFetch<SyncOperatorsSheetResponse>('/api/users/sync-sheet', {
+    method: 'POST',
+  });
+}
+
+export async function pullOperatorsFromSheet(): Promise<PullOperatorsSheetResponse> {
+  return apiFetch<PullOperatorsSheetResponse>('/api/users/pull-sheet', {
     method: 'POST',
   });
 }

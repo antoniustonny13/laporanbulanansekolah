@@ -274,12 +274,14 @@ export function mergeSheetOperatorsIntoLocal(
     npsn?: string;
     namaSekolah?: string;
   },
-  idFactory: () => string
+  idFactory: () => string,
+  options?: { allowWithoutPasswordHash?: boolean }
 ): { mergedCount: number } {
   if (!Array.isArray(sheetOperators) || sheetOperators.length === 0) {
     return { mergedCount: 0 };
   }
 
+  const allowWithoutPasswordHash = Boolean(options?.allowWithoutPasswordHash);
   let mergedCount = 0;
   for (const raw of sheetOperators) {
     if (!raw || typeof raw !== 'object') continue;
@@ -324,13 +326,15 @@ export function mergeSheetOperatorsIntoLocal(
       if (cleanSekolah) existing.namaSekolah = cleanSekolah;
       if (rec.jabatan) existing.jabatan = String(rec.jabatan).trim();
       existing.aktif = aktif;
+      if (typeof rec.registered === 'boolean') existing.registered = rec.registered;
       if (hasIncomingCreds) {
         existing.passwordHash = incomingHash;
         existing.passwordSalt = incomingSalt;
       }
       mergedCount += 1;
-    } else if (hasIncomingCreds) {
+    } else if (hasIncomingCreds || allowWithoutPasswordHash) {
       // Only create a brand-new local operator if it carries a valid salted password hash
+      // or during an explicit Admin Dinas directory pull (hashless accounts cannot log in until reset/synced)
       localOperators.push({
         id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : idFactory(),
         username: cleanUser,
@@ -343,14 +347,14 @@ export function mergeSheetOperatorsIntoLocal(
         namaSekolah: cleanSekolah,
         jabatan: String(rec.jabatan || 'Operator Sekolah').trim(),
         aktif,
-        registered: typeof rec.registered === 'boolean' ? rec.registered : false,
+        registered: typeof rec.registered === 'boolean' ? rec.registered : true,
         registeredAt: typeof rec.registeredAt === 'string' ? rec.registeredAt : undefined,
         createdAt:
           typeof rec.createdAt === 'string' && rec.createdAt
             ? rec.createdAt
             : new Date().toISOString(),
-        passwordHash: incomingHash,
-        passwordSalt: incomingSalt,
+        passwordHash: hasIncomingCreds ? incomingHash : '',
+        passwordSalt: hasIncomingCreds ? incomingSalt : '',
       });
       mergedCount += 1;
     }

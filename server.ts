@@ -56,6 +56,7 @@ import {
   resolveBootstrapAuthStatus,
   resolveRegisterSheetUrl,
 } from './src/utils/desktopRegistration.ts';
+import { validateSelfRegistrationInput } from './src/utils/operatorRegistration.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
@@ -680,6 +681,166 @@ export async function startServer() {
     });
   });
 
+  // --- SELF-SERVICE OPERATOR REGISTRATION (MATCHING DATABASE + INSTANT LOGIN) ---
+  app.post('/api/auth/register', async (req, res) => {
+    const validated = validateSelfRegistrationInput(req.body ?? {});
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const input = validated.data;
+    const rateKey = `selfreg:${req.ip || 'local'}:${input.username}`;
+    const attempt = loginAttempts.get(rateKey);
+    const now = Date.now();
+    if (attempt && attempt.resetAt > now && attempt.count >= 10) {
+      res.status(429).json({
+        error: 'Terlalu banyak percobaan pendaftaran. Coba lagi dalam beberapa menit.',
+      });
+      return;
+    }
+
+    if (db.operators.some((o) => o.username.toLowerCase() === input.username)) {
+      const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+      loginAttempts.set(rateKey, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
+      res.status(409).json({
+        error: `Username "${input.username}" sudah terdaftar. Silakan masuk melalui halaman login atau gunakan username lain.`,
+      });
+      return;
+    }
+
+    const isDefaultEmail = input.email === `${input.username}@satdik.sch.id`;
+    if (
+      !isDefaultEmail &&
+      db.operators.some((o) => o.email.toLowerCase() === input.email)
+    ) {
+      res.status(409).json({
+        error: `Email "${input.email}" sudah terdaftar pada akun lain.`,
+      });
+      return;
+    }
+
+    // Optional Google Apps Script URL validation (never blocks local registration if omitted)
+    const candidateSchool = db.schools[input.schoolId];
+    const existingCfg = getEffectiveSheetConfig(candidateSchool, true);
+    const hasAdmin = db.operators.some((o) => o.peran === 'admin_dinas' && o.aktif !== false);
+    let resolvedWebAppUrl = existingCfg.webAppUrl || '';
+    let persistGlobalUrl = false;
+    let persistSchoolUrl = false;
+
+    if (input.webAppUrl) {
+      const urlRes = resolveRegisterSheetUrl({
+        configuredUrl: existingCfg.webAppUrl,
+        requestedUrl: input.webAppUrl,
+        hasAdmin,
+        validateUrlFn: (raw) => validateAppsScriptUrl(raw).toString(),
+      });
+      if (!urlRes.ok) {
+        res.status(urlRes.status).json({ error: urlRes.error });
+        return;
+      }
+      resolvedWebAppUrl = urlRes.webAppUrl;
+      persistGlobalUrl = urlRes.shouldPersistGlobal;
+      persistSchoolUrl = urlRes.shouldPersistSchool;
+    }
+
+    const nowIso = new Date().toISOString();
+    const school = ensureSchoolRecord(db, {
+      schoolId: input.schoolId,
+      jenjang: input.jenjang,
+      npsn: input.npsn,
+      namaSekolah: input.namaSekolah,
+    });
+    school.jenjang = input.jenjang;
+    school.identitas.jenjang = input.jenjang;
+    if (input.npsn && !school.identitas.npsn) school.identitas.npsn = input.npsn;
+    if (input.namaSekolah && !school.identitas.namaSekolah) {
+      school.identitas.namaSekolah = input.namaSekolah;
+    }
+    if (input.peran === 'operator_sekolah' && !school.identitas.namaOperator) {
+      school.identitas.namaOperator = input.nama;
+    } else if (input.peran === 'kepala_sekolah' && !school.identitas.namaKepalaSekolah) {
+      school.identitas.namaKepalaSekolah = input.nama;
+    }
+
+    if (resolvedWebAppUrl) {
+      if (persistSchoolUrl || !school.sheetConfig.webAppUrl) {
+        school.sheetConfig.webAppUrl = resolvedWebAppUrl;
+        school.sheetConfig.updatedAt = nowIso;
+        school.sheetConfig.updatedBy = input.username;
+      }
+      if (persistGlobalUrl || (!db.sheetConfig.webAppUrl && !hasAdmin)) {
+        db.sheetConfig.webAppUrl = resolvedWebAppUrl;
+        db.sheetConfig.updatedAt = nowIso;
+        db.sheetConfig.updatedBy = input.username;
+      }
+    }
+
+    const { hash, salt } = hashPassword(input.password);
+    const created: StoredOperator = {
+      id: `op-${crypto.randomUUID().slice(0, 8)}`,
+      username: input.username,
+      email: input.email,
+      nama: input.nama,
+      peran: input.peran,
+      schoolId: school.schoolId,
+      jenjang: input.jenjang,
+      npsn: input.npsn,
+      namaSekolah: input.namaSekolah,
+      jabatan: input.jabatan,
+      aktif: true,
+      registered: true,
+      registeredAt: nowIso,
+      createdAt: nowIso,
+      lastLoginAt: nowIso,
+      passwordHash: hash,
+      passwordSalt: salt,
+    };
+
+    db.operators.push(created);
+    school.updatedAt = nowIso;
+    saveDb(db);
+    loginAttempts.delete(rateKey);
+
+    // Sync the newly registered operator to Google Sheet database (merge-safe, non-blocking)
+    let sheetSynced = false;
+    let sheetSyncWarning: string | undefined;
+    if (resolvedWebAppUrl) {
+      const serialized = serializeOperatorForSheet(created);
+      if (serialized) {
+        try {
+          await safeAppsScriptFetch(resolvedWebAppUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'register_operator',
+              schoolId: school.schoolId,
+              schoolName: school.identitas.namaSekolah || input.namaSekolah,
+              jenjang: school.jenjang,
+              npsn: school.identitas.npsn || input.npsn,
+              operator: serialized,
+            }),
+          });
+          sheetSynced = true;
+        } catch (err: any) {
+          sheetSyncWarning =
+            err?.message ||
+            'Akun berhasil dibuat lokal, namun sinkronisasi ke database Google Sheet tertunda.';
+        }
+      }
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    sessions.set(token, { userId: created.id, expiresAt: Date.now() + SESSION_TTL_MS });
+
+    res.status(201).json({
+      token,
+      user: sanitizeUser(created),
+      sheetSynced,
+      sheetSyncWarning,
+    });
+  });
+
   // --- SCHOOL REGISTRATION + INITIAL GOOGLE SHEET PULL ---
   app.post('/api/auth/register-pull', async (req, res) => {
     const rawUsername = normalizeUsernameInput(req.body?.username);
@@ -1000,6 +1161,107 @@ export async function startServer() {
       syncedOperators: result.syncedOperators,
       message: `Berhasil menyinkronkan ${result.syncedOperators} akun operator (${result.syncedSchools} sekolah) beserta kata sandi terenkripsi ke Google Sheet.`,
     });
+  });
+
+  app.post('/api/users/pull-sheet', requireAuth, requireAdmin, async (_req: AuthedRequest, res) => {
+    const activeConfig = getEffectiveSheetConfig(undefined, true);
+    if (!activeConfig.webAppUrl) {
+      res.status(400).json({
+        error:
+          'URL Google Apps Script belum diatur. Buka menu "Atur Koneksi Sheet" untuk menyimpan URL Web App Google Sheet terlebih dahulu.',
+      });
+      return;
+    }
+
+    try {
+      const url = new URL(validateAppsScriptUrl(activeConfig.webAppUrl).toString());
+      url.searchParams.set('action', 'list_operators');
+      url.searchParams.set('mode', 'operators');
+
+      let data = await safeAppsScriptFetch(url.toString(), { method: 'GET' });
+      let pulledRawOperators: any[] = [];
+
+      if (data?.mode === 'operators' && Array.isArray(data.operators)) {
+        pulledRawOperators = data.operators;
+      } else {
+        // Backward-compatible fallback for older Code.gs deployments that only support mode=all
+        const allUrl = new URL(validateAppsScriptUrl(activeConfig.webAppUrl).toString());
+        allUrl.searchParams.set('action', 'pull');
+        allUrl.searchParams.set('mode', 'all');
+        data = await safeAppsScriptFetch(allUrl.toString(), { method: 'GET' });
+        if (Array.isArray(data?.operators) && data.operators.length > 0) {
+          pulledRawOperators = data.operators;
+        } else if (Array.isArray(data?.schools)) {
+          for (const sch of data.schools) {
+            if (Array.isArray(sch?.operators)) {
+              for (const op of sch.operators) {
+                pulledRawOperators.push({
+                  ...op,
+                  schoolId: op.schoolId || sch.schoolId || '',
+                  namaSekolah: op.namaSekolah || sch.identitas?.namaSekolah || '',
+                  npsn: op.npsn || sch.identitas?.npsn || '',
+                  jenjang: op.jenjang || sch.identitas?.jenjang || '',
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (pulledRawOperators.length === 0) {
+        res.json({
+          ok: true,
+          pulledCount: 0,
+          totalOperators: db.operators.length,
+          operators: db.operators.map(sanitizeUser),
+          message:
+            'Belum ada akun operator sekolah yang terdaftar pada database Google Sheet. Pastikan operator sudah mendaftar dan skrip Code.gs sudah diperbarui.',
+        });
+        return;
+      }
+
+      const { mergedCount } = mergeSheetOperatorsIntoLocal(
+        db.operators,
+        pulledRawOperators,
+        { schoolId: '' },
+        () => `op-${crypto.randomUUID().slice(0, 8)}`,
+        { allowWithoutPasswordHash: true }
+      );
+
+      // Ensure school records exist for all pulled school-level operators
+      for (const op of db.operators) {
+        if (op.peran !== 'admin_dinas' && op.schoolId) {
+          const schoolRec = ensureSchoolRecord(db, {
+            schoolId: op.schoolId,
+            jenjang: op.jenjang,
+            npsn: op.npsn,
+            namaSekolah: op.namaSekolah,
+          });
+          if (op.jenjang) {
+            schoolRec.jenjang = op.jenjang;
+            schoolRec.identitas.jenjang = op.jenjang;
+          }
+          if (op.npsn && !schoolRec.identitas.npsn) schoolRec.identitas.npsn = op.npsn;
+          if (op.namaSekolah && !schoolRec.identitas.namaSekolah) {
+            schoolRec.identitas.namaSekolah = op.namaSekolah;
+          }
+        }
+      }
+
+      saveDb(db);
+
+      res.json({
+        ok: true,
+        pulledCount: mergedCount,
+        totalOperators: db.operators.length,
+        operators: db.operators.map(sanitizeUser),
+        message: `Berhasil menarik ${mergedCount} akun operator dari database Google Sheet.`,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        error: err?.message || 'Gagal menarik daftar akun operator dari database Google Sheet.',
+      });
+    }
   });
 
   app.post('/api/users', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {

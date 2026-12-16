@@ -1,6 +1,5 @@
 import { useState, useMemo } from 'react';
 import {
-  Plus,
   Trash2,
   ShieldCheck,
   Lock,
@@ -11,6 +10,7 @@ import {
   AlertCircle,
   CheckCircle2,
   UploadCloud,
+  DownloadCloud,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -25,8 +25,8 @@ import {
 } from '../types/report';
 import {
   changeOwnPassword,
-  createOperator,
   deleteOperator,
+  pullOperatorsFromSheet,
   resetOperatorPassword,
   syncOperatorsToSheet,
   updateOperator,
@@ -66,10 +66,7 @@ function formatDateTime(iso?: string): string {
 
 export function ManajemenOperatorView({
   operators,
-  schools = [],
   currentUser,
-  defaultNpsn,
-  defaultSekolah,
   canManage,
   onRefreshOperators,
 }: ManajemenOperatorViewProps) {
@@ -77,25 +74,10 @@ export function ManajemenOperatorView({
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [jenjangFilter, setJenjangFilter] = useState<JenjangFilter>('ALL');
   const [busy, setBusy] = useState(false);
+  const [pullingSheet, setPullingSheet] = useState(false);
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-
-  // Add modal
-  const [addOpen, setAddOpen] = useState(false);
-  const [addForm, setAddForm] = useState({
-    username: '',
-    nama: '',
-    email: '',
-    peran: 'operator_sekolah' as UserRole,
-    schoolId: '',
-    jenjang: 'SD' as JenjangSekolah,
-    npsn: defaultNpsn,
-    namaSekolah: defaultSekolah,
-    jabatan: 'Operator Sekolah',
-    password: '',
-    aktif: true,
-  });
 
   // Edit modal
   const [editing, setEditing] = useState<OperatorAccount | null>(null);
@@ -138,36 +120,20 @@ export function ManajemenOperatorView({
     setTimeout(() => setSuccess((prev) => (prev === msg ? null : prev)), 4000);
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
+  const handlePullOperatorsFromSheet = async () => {
+    setPullingSheet(true);
     setError(null);
     try {
-      await createOperator({
-        ...addForm,
-        schoolId: addForm.peran === 'admin_dinas' ? undefined : addForm.schoolId || undefined,
-        jenjang: addForm.peran === 'admin_dinas' ? undefined : addForm.jenjang,
-      });
+      const res = await pullOperatorsFromSheet();
       await onRefreshOperators();
-      setAddOpen(false);
-      setAddForm({
-        username: '',
-        nama: '',
-        email: '',
-        peran: 'operator_sekolah',
-        schoolId: '',
-        jenjang: 'SD',
-        npsn: defaultNpsn,
-        namaSekolah: defaultSekolah,
-        jabatan: 'Operator Sekolah',
-        password: '',
-        aktif: true,
-      });
-      notifySuccess(`Akun operator @${addForm.username.trim().toLowerCase()} berhasil ditambahkan.`);
+      notifySuccess(
+        res.message ||
+          `Berhasil menarik ${res.pulledCount} akun operator dari database Google Sheet.`
+      );
     } catch (err: any) {
-      setError(err?.message || 'Gagal menambah operator.');
+      setError(err?.message || 'Gagal menarik daftar akun operator dari database Google Sheet.');
     } finally {
-      setBusy(false);
+      setPullingSheet(false);
     }
   };
 
@@ -311,7 +277,7 @@ export function ManajemenOperatorView({
             <>
               <button
                 type="button"
-                disabled={syncingSheet || busy}
+                disabled={syncingSheet || pullingSheet || busy}
                 onClick={handleSyncSheet}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
               >
@@ -320,15 +286,21 @@ export function ManajemenOperatorView({
                 ) : (
                   <UploadCloud className="w-3.5 h-3.5" />
                 )}
-                {syncingSheet ? 'Menyinkronkan...' : 'Sinkronkan Akun ke Sheet'}
+                {syncingSheet ? 'Menyinkronkan...' : 'Simpan Perubahan ke Sheet'}
               </button>
               <button
                 type="button"
-                onClick={() => setAddOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={pullingSheet || syncingSheet || busy}
+                onClick={handlePullOperatorsFromSheet}
+                data-testid="pull-operators-sheet-btn"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah Operator Baru
+                {pullingSheet ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <DownloadCloud className="w-3.5 h-3.5" />
+                )}
+                {pullingSheet ? 'Menarik Daftar Akun...' : 'Tarik Daftar Akun dari Database'}
               </button>
             </>
           )}
@@ -374,12 +346,23 @@ export function ManajemenOperatorView({
         </div>
       </div>
 
-      {!canManage && (
+      {canManage ? (
+        <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-950 leading-relaxed">
+          <DownloadCloud className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+          <span>
+            Admin Dinas tidak perlu membuatkan akun operator satu per satu. Operator sekolah
+            mendaftar mandiri melalui halaman <strong>Daftar / Registrasi Operator</strong>, lalu
+            Admin cukup menekan <strong>Tarik Daftar Akun dari Database</strong> untuk mengambil
+            seluruh akun terdaftar dari Google Sheet.
+          </span>
+        </div>
+      ) : (
         <div className="flex items-center gap-2.5 p-3.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
           <Lock className="w-4 h-4 text-slate-500 shrink-0" />
           <span>
-            Hanya Admin Dinas / Koordinator yang dapat menambah, mengubah peran, mereset sandi,
-            atau menghapus akun pengguna lain. Anda tetap dapat mengubah kata sandi Anda sendiri.
+            Hanya Admin Dinas / Koordinator yang dapat menarik daftar akun, mengubah peran, mereset
+            sandi, atau menghapus akun pengguna lain. Anda tetap dapat mengubah kata sandi Anda
+            sendiri.
           </span>
         </div>
       )}
@@ -595,151 +578,6 @@ export function ManajemenOperatorView({
           />
         )}
       </div>
-
-      {/* Add Operator Modal */}
-      {addOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50" role="dialog" aria-modal="true">
-          <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-xl">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">Tambah Akun Operator Sekolah</h2>
-              <button type="button" onClick={() => setAddOpen(false)} className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Username *</label>
-                <input required type="text" value={addForm.username} onChange={(e) => setAddForm({ ...addForm, username: e.target.value })} placeholder="operator.sdn01" className={`${inputClass} font-mono`} />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Kata Sandi Awal *</label>
-                <input required minLength={6} type="password" value={addForm.password} onChange={(e) => setAddForm({ ...addForm, password: e.target.value })} placeholder="Minimal 6 karakter" className={inputClass} />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Nama Lengkap *</label>
-                <input required type="text" value={addForm.nama} onChange={(e) => setAddForm({ ...addForm, nama: e.target.value })} className={inputClass} />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
-                <input type="email" value={addForm.email} onChange={(e) => setAddForm({ ...addForm, email: e.target.value })} placeholder="opsional@sekolah.sch.id" className={inputClass} />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Peran Akses *</label>
-                <select value={addForm.peran} onChange={(e) => setAddForm({ ...addForm, peran: e.target.value as UserRole })} className={inputClass}>
-                  {ROLES.map((r) => (
-                    <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                  ))}
-                </select>
-              </div>
-              {addForm.peran !== 'admin_dinas' && schools.length > 0 && (
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Hubungkan ke Sekolah Terdaftar (Opsional)
-                  </label>
-                  <select
-                    value={addForm.schoolId}
-                    onChange={(e) => {
-                      const chosen = schools.find((s) => s.schoolId === e.target.value);
-                      if (chosen) {
-                        setAddForm({
-                          ...addForm,
-                          schoolId: chosen.schoolId,
-                          jenjang: chosen.jenjang,
-                          npsn: chosen.npsn,
-                          namaSekolah: chosen.namaSekolah,
-                        });
-                      } else {
-                        setAddForm({ ...addForm, schoolId: '' });
-                      }
-                    }}
-                    className={inputClass}
-                  >
-                    <option value="">-- Buat Sekolah Baru (Otomatis dari NPSN / Nama) --</option>
-                    {schools.map((s) => (
-                      <option key={s.schoolId} value={s.schoolId}>
-                        [{s.jenjang}] {s.namaSekolah} · NPSN {s.npsn || '-'} ({s.schoolId})
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Pilih sekolah yang sama agar akun Kepala Sekolah / Sarpras berbagi data milik sekolah tersebut.
-                  </p>
-                </div>
-              )}
-              {addForm.peran !== 'admin_dinas' && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Jenjang *</label>
-                  <select
-                    value={addForm.jenjang}
-                    onChange={(e) =>
-                      setAddForm({ ...addForm, jenjang: e.target.value as JenjangSekolah })
-                    }
-                    className={inputClass}
-                  >
-                    {JENJANG_OPTIONS.map((j) => (
-                      <option key={j} value={j}>
-                        {j}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  NPSN {addForm.peran !== 'admin_dinas' ? '*' : ''}
-                </label>
-                <input
-                  required={addForm.peran !== 'admin_dinas'}
-                  type="text"
-                  value={addForm.npsn}
-                  onChange={(e) => setAddForm({ ...addForm, npsn: e.target.value })}
-                  placeholder="8 digit NPSN"
-                  className={`${inputClass} font-mono`}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Nama Satuan Pendidikan {addForm.peran !== 'admin_dinas' ? '*' : ''}
-                </label>
-                <input
-                  required={addForm.peran !== 'admin_dinas'}
-                  type="text"
-                  value={addForm.namaSekolah}
-                  onChange={(e) => setAddForm({ ...addForm, namaSekolah: e.target.value })}
-                  placeholder="Contoh: SDN 01 Harapan"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Jabatan</label>
-                <input type="text" value={addForm.jabatan} onChange={(e) => setAddForm({ ...addForm, jabatan: e.target.value })} className={inputClass} />
-              </div>
-              {addForm.peran !== 'admin_dinas' && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    ID Sekolah (Relasi Data)
-                  </label>
-                  <input
-                    type="text"
-                    value={addForm.schoolId}
-                    onChange={(e) => setAddForm({ ...addForm, schoolId: e.target.value })}
-                    placeholder="Otomatis dari NPSN"
-                    className={`${inputClass} font-mono`}
-                  />
-                </div>
-              )}
-            </div>
-            <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-3">
-              <button type="button" onClick={() => setAddOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer">
-                Batal
-              </button>
-              <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-60 cursor-pointer">
-                {busy ? 'Menyimpan...' : 'Simpan Pengguna'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* Edit Operator Modal */}
       {editing && (

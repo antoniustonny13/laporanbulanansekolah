@@ -250,4 +250,33 @@ test('mergeSheetOperatorsIntoLocal imports hashed operators, preserves local has
   assert.equal(local.find((o) => o.username === '60301780')?.passwordHash, FAKE_HASH);
   assert.equal(local.find((o) => o.username === 'kepsek03')?.passwordHash, 'e'.repeat(128));
   assert.equal(local.find((o) => o.username === 'nopass03'), undefined);
+
+  const adminPull = mergeSheetOperatorsIntoLocal(
+    local,
+    [
+      {
+        username: 'dir_op04',
+        nama: 'Operator SD 04',
+        peran: 'Operator Sekolah',
+        schoolId: 'sch-60304444',
+        npsn: '60304444',
+        namaSekolah: 'SD Negeri 04 Nabire',
+        aktif: true,
+      },
+      {
+        username: 'rogue_admin',
+        nama: 'Rogue Admin',
+        peran: 'admin_dinas',
+        schoolId: '',
+        aktif: true,
+      },
+    ],
+    { schoolId: '' },
+    () => 'op-dir',
+    { allowWithoutPasswordHash: true }
+  );
+  assert.equal(adminPull.mergedCount, 1);
+  assert.equal(local.find((o) => o.username === 'dir_op04')?.schoolId, 'sch-60304444');
+  assert.equal(local.find((o) => o.username === 'dir_op04')?.passwordHash, '');
+  assert.equal(local.find((o) => o.username === 'rogue_admin'), undefined);
 });
