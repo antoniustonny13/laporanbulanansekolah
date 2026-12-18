@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   resolveBootstrapAuthStatus,
+  resolveInitialAuthCardMode,
   resolveRegisterSheetUrl,
 } from './desktopRegistration';
 
@@ -18,6 +19,11 @@ function mockValidateAppsScriptUrl(raw: string): string {
 
 const VALID_URL_A = 'https://script.google.com/macros/s/AKfycb111111/exec';
 const VALID_URL_B = 'https://script.google.com/macros/s/AKfycb222222/exec';
+
+test('resolveInitialAuthCardMode opens operator registration directly when needsSetup is true', () => {
+  assert.equal(resolveInitialAuthCardMode(true), 'register');
+  assert.equal(resolveInitialAuthCardMode(false), 'login');
+});
 
 test('resolveBootstrapAuthStatus on fresh Windows exe laptop (no operators, no sheet URL)', () => {
   const status = resolveBootstrapAuthStatus([], false);

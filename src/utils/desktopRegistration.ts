@@ -31,6 +31,15 @@ export function resolveBootstrapAuthStatus(
   };
 }
 
+/**
+ * Determines which authentication card is displayed first.
+ * Admin first-run sign-up form is removed: when no accounts exist yet (needsSetup),
+ * go directly to the Operator Registration form; otherwise show the Login form.
+ */
+export function resolveInitialAuthCardMode(needsSetup: boolean): 'register' | 'login' {
+  return needsSetup ? 'register' : 'login';
+}
+
 export type RegisterSheetUrlResolution =
   | {
       ok: true;

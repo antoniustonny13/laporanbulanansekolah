@@ -116,32 +116,6 @@ export interface MfaUserPreview {
   jenjang?: JenjangSekolah;
 }
 
-export interface SetupAdminResponse {
-  ok: boolean;
-  requiresTotpScan: boolean;
-  user: OperatorAccount;
-  totpSetup: TotpSetupPayload;
-  token?: string;
-}
-
-export async function setupFirstAdmin(payload: {
-  username: string;
-  nama: string;
-  email: string;
-  password: string;
-  npsn: string;
-  namaSekolah: string;
-}): Promise<SetupAdminResponse> {
-  const res = await apiFetch<SetupAdminResponse>('/api/auth/setup', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  if (res.token) {
-    setSessionToken(res.token);
-  }
-  return res;
-}
-
 export interface LoginChallengeResponse {
   requiresTotp?: boolean;
   requiresTotpSetup?: boolean;

@@ -33,11 +33,11 @@ import {
   type TotpSetupPayload,
   loginOperator,
   registerOperator,
-  setupFirstAdmin,
   verifyTotpLogin,
 } from '../services/apiClient';
 import { suggestSchoolIdFromNpsn } from '../utils/sheetSyncProgress';
 import { SELF_REGISTER_ROLES } from '../utils/operatorRegistration';
+import { resolveInitialAuthCardMode } from '../utils/desktopRegistration';
 import { resolvePostLoginSection } from '../utils/totpClient';
 import type { LoginPopupSource } from '../utils/loginPopup';
 
@@ -61,7 +61,6 @@ interface EnrolledTotpState {
   user: OperatorAccount;
   sheetSynced?: boolean;
   sheetSyncWarning?: string;
-  fromSetup?: boolean;
 }
 
 interface MfaChallengeState {
@@ -80,7 +79,9 @@ export function OperatorAuthScreen({
   onAuthenticated,
   onRegistrationComplete,
 }: OperatorAuthScreenProps) {
-  const [authMode, setAuthMode] = useState<AuthCardMode>('login');
+  const [authMode, setAuthMode] = useState<AuthCardMode>(() =>
+    resolveInitialAuthCardMode(needsSetup)
+  );
 
   // Login state
   const [identifier, setIdentifier] = useState('');
@@ -88,7 +89,7 @@ export function OperatorAuthScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
 
-  // Authenticator QR enrollment (post-register / post-setup) & login challenge state
+  // Authenticator QR enrollment (post-register) & login challenge state
   const [enrolledTotp, setEnrolledTotp] = useState<EnrolledTotpState | null>(null);
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
   const [totpCode, setTotpCode] = useState('');
@@ -111,15 +112,6 @@ export function OperatorAuthScreen({
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [regWebAppUrl, setRegWebAppUrl] = useState('');
   const [showCustomUrlInput, setShowCustomUrlInput] = useState(false);
-
-  // First-run Admin Setup state
-  const [setupUsername, setSetupUsername] = useState('admin');
-  const [setupNama, setSetupNama] = useState('');
-  const [setupEmail, setSetupEmail] = useState('');
-  const [setupNpsn, setSetupNpsn] = useState('');
-  const [setupSekolah, setSetupSekolah] = useState('');
-  const [setupPassword, setSetupPassword] = useState('');
-  const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -274,7 +266,6 @@ export function OperatorAuthScreen({
         user: res.user,
         sheetSynced: res.sheetSynced,
         sheetSyncWarning: res.sheetSyncWarning,
-        fromSetup: false,
       });
       setRegPassword('');
       setRegConfirmPassword('');
@@ -282,44 +273,6 @@ export function OperatorAuthScreen({
       setAuthMode('totp_scan');
     } catch (err: any) {
       setError(err?.message || 'Pendaftaran gagal. Periksa kembali data yang Anda masukkan.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleSetupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (setupPassword.length < 6) {
-      setError('Kata sandi minimal 6 karakter.');
-      return;
-    }
-    if (setupPassword !== setupConfirmPassword) {
-      setError('Konfirmasi kata sandi tidak cocok.');
-      return;
-    }
-    setIsSubmitting(true);
-    try {
-      const res = await setupFirstAdmin({
-        username: setupUsername,
-        nama: setupNama,
-        email: setupEmail,
-        password: setupPassword,
-        npsn: setupNpsn,
-        namaSekolah: setupSekolah,
-      });
-      onRegistrationComplete(res.user.namaSekolah);
-      setEnrolledTotp({
-        totpSetup: res.totpSetup,
-        user: res.user,
-        fromSetup: true,
-      });
-      setSetupPassword('');
-      setSetupConfirmPassword('');
-      setCopiedSecret(false);
-      setAuthMode('totp_scan');
-    } catch (err: any) {
-      setError(err?.message || 'Gagal membuat akun Admin pertama.');
     } finally {
       setIsSubmitting(false);
     }
@@ -709,156 +662,6 @@ export function OperatorAuthScreen({
                   </button>
                 </div>
               </form>
-            ) : needsSetup && authMode !== 'register' ? (
-              <form
-                onSubmit={handleSetupSubmit}
-                className="bg-white border border-slate-200/90 rounded-2xl p-7 shadow-sm space-y-5"
-              >
-                <div className="rounded-xl bg-teal-50/80 border border-teal-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-xs text-teal-950 leading-relaxed">
-                    <span className="font-semibold block">Menginstal di Laptop Sekolah?</span>
-                    Tidak perlu membuat akun Admin—langsung daftar sebagai Operator Sekolah dan
-                    masuk mengisi laporan.
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openRegistrationView}
-                    data-testid="first-run-school-registration-btn"
-                    className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0d7a6c] hover:bg-[#096055] rounded-lg transition-colors cursor-pointer"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    <span>Daftar Operator</span>
-                  </button>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#0F2544]/8 text-[#154c8a] flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-900">
-                      Aktivasi Akun Admin Pertama
-                    </h2>
-                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                      Khusus komputer Admin Dinas: buat akun Administrator utama untuk memantau
-                      laporan sekolah dan menarik daftar akun operator dari database Google Sheet.
-                    </p>
-                  </div>
-                </div>
-
-                {(error || notice) && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-                  >
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    <span>{error || notice}</span>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Username Admin *
-                    </label>
-                    <input
-                      required
-                      type="text"
-                      value={setupUsername}
-                      onChange={(e) => setSetupUsername(e.target.value)}
-                      placeholder="admin"
-                      className={`${inputClass} font-mono`}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Nama Lengkap *
-                    </label>
-                    <input
-                      required
-                      type="text"
-                      value={setupNama}
-                      onChange={(e) => setSetupNama(e.target.value)}
-                      placeholder="Nama Koordinator / Admin"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Email Instansi
-                    </label>
-                    <input
-                      type="email"
-                      value={setupEmail}
-                      onChange={(e) => setSetupEmail(e.target.value)}
-                      placeholder="admin@dinas.go.id"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      NPSN (Opsional)
-                    </label>
-                    <input
-                      type="text"
-                      value={setupNpsn}
-                      onChange={(e) => setSetupNpsn(e.target.value)}
-                      placeholder="8 digit NPSN"
-                      className={`${inputClass} font-mono`}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Nama Instansi / Dinas (Opsional)
-                    </label>
-                    <input
-                      type="text"
-                      value={setupSekolah}
-                      onChange={(e) => setSetupSekolah(e.target.value)}
-                      placeholder="Contoh: Dinas Pendidikan Kabupaten Nabire"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Kata Sandi *
-                    </label>
-                    <input
-                      required
-                      minLength={6}
-                      type="password"
-                      value={setupPassword}
-                      onChange={(e) => setSetupPassword(e.target.value)}
-                      placeholder="Minimal 6 karakter"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Ulangi Kata Sandi *
-                    </label>
-                    <input
-                      required
-                      minLength={6}
-                      type="password"
-                      value={setupConfirmPassword}
-                      onChange={(e) => setSetupConfirmPassword(e.target.value)}
-                      placeholder="Ketik ulang kata sandi"
-                      className={inputClass}
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#154c8a] hover:bg-[#103b6d] rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
-                >
-                  {isSubmitting
-                    ? 'Menyiapkan Akun & Barcode...'
-                    : 'Aktifkan Admin & Scan Barcode Authenticator'}
-                </button>
-              </form>
             ) : authMode === 'register' ? (
               <form
                 onSubmit={handleRegisterSubmit}
@@ -881,13 +684,13 @@ export function OperatorAuthScreen({
                   </div>
                 </div>
 
-                {error && (
+                {(error || notice) && (
                   <div
                     role="alert"
                     className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
                   >
                     <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    <span>{error}</span>
+                    <span>{error || notice}</span>
                   </div>
                 )}
 
@@ -1197,12 +1000,11 @@ export function OperatorAuthScreen({
                     type="button"
                     disabled={isSubmitting}
                     onClick={backToLoginView}
+                    data-testid="back-to-login-from-register-btn"
                     className="w-full py-2 px-4 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>
-                      {needsSetup ? 'Kembali ke Aktivasi Admin' : 'Kembali ke Halaman Login'}
-                    </span>
+                    <span>Sudah Punya Akun? Masuk ke Halaman Login</span>
                   </button>
                 </div>
               </form>

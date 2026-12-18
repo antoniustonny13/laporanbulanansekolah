@@ -605,85 +605,11 @@ export async function startServer() {
     });
   });
 
-  // One-time atomic first-run admin setup (locked permanently once any active operator exists)
-  app.post('/api/auth/setup', async (req, res) => {
-    const hasAnyActiveAccount = db.operators.some((o) => o.aktif !== false);
-    if (hasAnyActiveAccount) {
-      res.status(409).json({
-        error:
-          'Sistem sudah diaktifkan di perangkat ini. Silakan masuk menggunakan username dan kata sandi Anda.',
-      });
-      return;
-    }
-
-    const { username, nama, email, password, npsn, namaSekolah } = req.body ?? {};
-    const cleanUser = String(username || '').trim().toLowerCase();
-    const cleanNama = String(nama || '').trim();
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanPass = String(password || '');
-
-    if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) {
-      res.status(400).json({
-        error:
-          'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
-      });
-      return;
-    }
-    if (cleanNama.length < 2 || cleanNama.length > 100) {
-      res.status(400).json({ error: 'Nama lengkap wajib diisi (2–100 karakter).' });
-      return;
-    }
-    if (cleanPass.length < 6 || cleanPass.length > 128) {
-      res.status(400).json({ error: 'Kata sandi minimal 6 karakter.' });
-      return;
-    }
-
-    const { hash, salt } = hashPassword(cleanPass);
-    const totpSecret = generateTotpSecret();
-    const nowIso = new Date().toISOString();
-    const cleanNpsn = String(npsn || '').trim().slice(0, 20);
-    const cleanSekolah = String(namaSekolah || '').trim().slice(0, 120);
-
-    const newAdmin: StoredOperator = {
-      id: `op-${crypto.randomUUID().slice(0, 8)}`,
-      username: cleanUser,
-      email: cleanEmail || `${cleanUser}@satdik.sch.id`,
-      nama: cleanNama,
-      peran: 'admin_dinas',
-      schoolId: '',
-      npsn: cleanNpsn,
-      namaSekolah: cleanSekolah,
-      jabatan: 'Admin Dinas / Koordinator',
-      aktif: true,
-      createdAt: nowIso,
-      passwordHash: hash,
-      passwordSalt: salt,
-      totpSecret,
-      totpEnabled: true,
-    };
-
-    db.operators.push(newAdmin);
-    if (cleanNpsn || cleanSekolah) {
-      const initialSchoolId = deriveSchoolId({
-        npsn: cleanNpsn,
-        namaSekolah: cleanSekolah,
-        fallbackSeed: 'utama',
-      });
-      ensureSchoolRecord(db, {
-        schoolId: initialSchoolId,
-        npsn: cleanNpsn,
-        namaSekolah: cleanSekolah,
-      });
-    }
-    saveDb(db);
-
-    const totpSetup = await buildTotpSetupPayload(totpSecret, newAdmin.username);
-
-    res.status(201).json({
-      ok: true,
-      requiresTotpScan: true,
-      user: sanitizeUser(newAdmin),
-      totpSetup,
+  // Public Admin first-run sign-up form is intentionally disabled; operators self-register via /api/auth/register
+  app.post('/api/auth/setup', (_req, res) => {
+    res.status(403).json({
+      error:
+        'Pendaftaran akun Admin melalui halaman login telah ditiadakan. Silakan gunakan formulir registrasi Operator Sekolah.',
     });
   });
 
