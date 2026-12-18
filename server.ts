@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import type { AddressInfo } from 'net';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import QRCode from 'qrcode';
 import {
   type IdentitasSekolah,
   type JenjangFilter,
@@ -58,10 +59,19 @@ import {
 } from './src/utils/desktopRegistration.ts';
 import { validateSelfRegistrationInput } from './src/utils/operatorRegistration.ts';
 import { resolveFrontendServeMode } from './src/utils/serverMode.ts';
+import {
+  buildOtpAuthUri,
+  formatSecretForManualEntry,
+  generateTotpSecret,
+  verifyTotpCode,
+} from './src/utils/totp.ts';
 
 interface StoredOperator extends OperatorAccount {
   passwordHash: string;
   passwordSalt: string;
+  totpSecret?: string;
+  totpEnabled?: boolean;
+  totpLastStep?: number;
 }
 
 interface LegacyDatabaseSchema {
@@ -85,6 +95,14 @@ interface SessionRecord {
   expiresAt: number;
 }
 
+interface MfaChallengeRecord {
+  userId: string;
+  mode: 'verify' | 'enroll';
+  pendingSecret?: string;
+  expiresAt: number;
+  attempts: number;
+}
+
 const DATA_DIR = path.resolve(
   process.env.SIMLAPOR_DATA_DIR || path.resolve(process.cwd(), '.data')
 );
@@ -98,8 +116,45 @@ const VALID_ROLES: UserRole[] = [
 ];
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const MFA_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MFA_ENROLL_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_MFA_ATTEMPTS = 5;
 const sessions = new Map<string, SessionRecord>();
+const mfaChallenges = new Map<string, MfaChallengeRecord>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+async function buildTotpSetupPayload(secret: string, username: string) {
+  const issuer = 'SIMLAPOR Satdik';
+  const otpauthUrl = buildOtpAuthUri({
+    secret,
+    accountName: username,
+    issuer,
+  });
+  const qrDataUrl = await QRCode.toDataURL(otpauthUrl, {
+    width: 240,
+    margin: 2,
+    color: {
+      dark: '#0F2544',
+      light: '#FFFFFF',
+    },
+  });
+  return {
+    secret,
+    formattedSecret: formatSecretForManualEntry(secret),
+    otpauthUrl,
+    qrDataUrl,
+    accountName: username,
+    issuer,
+  };
+}
+
+function purgeExpiredMfaChallenges(now = Date.now()) {
+  for (const [tok, rec] of mfaChallenges.entries()) {
+    if (rec.expiresAt <= now) {
+      mfaChallenges.delete(tok);
+    }
+  }
+}
 
 function defaultSheetConfig(title = 'Database Laporan Bulanan Satuan Pendidikan'): SheetSyncConfig {
   return {
@@ -295,10 +350,15 @@ function loadDb(): DatabaseSchema {
         namaSekolah: rawOp.namaSekolah || '',
         jabatan: rawOp.jabatan || '',
         aktif: rawOp.aktif !== false,
+        registered: rawOp.registered,
+        registeredAt: rawOp.registeredAt,
         createdAt: rawOp.createdAt,
         lastLoginAt: rawOp.lastLoginAt,
         passwordHash: rawOp.passwordHash || '',
         passwordSalt: rawOp.passwordSalt || '',
+        totpSecret: typeof rawOp.totpSecret === 'string' && rawOp.totpSecret.trim() ? rawOp.totpSecret.trim() : undefined,
+        totpEnabled: Boolean(rawOp.totpEnabled && rawOp.totpSecret),
+        totpLastStep: typeof rawOp.totpLastStep === 'number' ? rawOp.totpLastStep : undefined,
       });
     }
 
@@ -342,6 +402,7 @@ function sanitizeUser(op: StoredOperator): OperatorAccount {
     namaSekolah: op.namaSekolah || '',
     jabatan: op.jabatan,
     aktif: op.aktif,
+    totpEnabled: Boolean(op.totpEnabled && op.totpSecret),
     createdAt: op.createdAt,
     lastLoginAt: op.lastLoginAt,
   };
@@ -545,7 +606,7 @@ export async function startServer() {
   });
 
   // One-time atomic first-run admin setup (locked permanently once any active operator exists)
-  app.post('/api/auth/setup', (req, res) => {
+  app.post('/api/auth/setup', async (req, res) => {
     const hasAnyActiveAccount = db.operators.some((o) => o.aktif !== false);
     if (hasAnyActiveAccount) {
       res.status(409).json({
@@ -578,6 +639,7 @@ export async function startServer() {
     }
 
     const { hash, salt } = hashPassword(cleanPass);
+    const totpSecret = generateTotpSecret();
     const nowIso = new Date().toISOString();
     const cleanNpsn = String(npsn || '').trim().slice(0, 20);
     const cleanSekolah = String(namaSekolah || '').trim().slice(0, 120);
@@ -594,9 +656,10 @@ export async function startServer() {
       jabatan: 'Admin Dinas / Koordinator',
       aktif: true,
       createdAt: nowIso,
-      lastLoginAt: nowIso,
       passwordHash: hash,
       passwordSalt: salt,
+      totpSecret,
+      totpEnabled: true,
     };
 
     db.operators.push(newAdmin);
@@ -614,16 +677,17 @@ export async function startServer() {
     }
     saveDb(db);
 
-    const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, { userId: newAdmin.id, expiresAt: Date.now() + SESSION_TTL_MS });
+    const totpSetup = await buildTotpSetupPayload(totpSecret, newAdmin.username);
 
     res.status(201).json({
-      token,
+      ok: true,
+      requiresTotpScan: true,
       user: sanitizeUser(newAdmin),
+      totpSetup,
     });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const identifier = normalizeUsernameInput(req.body?.identifier || req.body?.username);
     const password = String(req.body?.password || '');
 
@@ -670,6 +734,138 @@ export async function startServer() {
     }
 
     loginAttempts.delete(rateKey);
+    purgeExpiredMfaChallenges(now);
+
+    const challengeToken = crypto.randomBytes(32).toString('hex');
+    const userPreview = {
+      nama: user.nama,
+      username: user.username,
+      peran: user.peran,
+      namaSekolah: user.namaSekolah || '',
+      jenjang: user.jenjang,
+    };
+
+    if (user.totpEnabled && user.totpSecret) {
+      mfaChallenges.set(challengeToken, {
+        userId: user.id,
+        mode: 'verify',
+        expiresAt: now + MFA_CHALLENGE_TTL_MS,
+        attempts: 0,
+      });
+      res.json({
+        requiresTotp: true,
+        challengeToken,
+        userPreview,
+      });
+      return;
+    }
+
+    // Legacy / reset account without TOTP secret: enroll once with QR barcode before issuing session
+    const pendingSecret = generateTotpSecret();
+    mfaChallenges.set(challengeToken, {
+      userId: user.id,
+      mode: 'enroll',
+      pendingSecret,
+      expiresAt: now + MFA_ENROLL_TTL_MS,
+      attempts: 0,
+    });
+    const totpSetup = await buildTotpSetupPayload(pendingSecret, user.username);
+    res.json({
+      requiresTotpSetup: true,
+      challengeToken,
+      totpSetup,
+      userPreview,
+    });
+  });
+
+  // --- VERIFY 6-DIGIT TOTP AUTHENTICATOR CODE TO COMPLETE LOGIN ---
+  app.post('/api/auth/verify-totp', (req, res) => {
+    const challengeToken = String(req.body?.challengeToken || '').trim();
+    const code = String(req.body?.code || '').trim();
+
+    if (!challengeToken || !code) {
+      res.status(400).json({ error: 'Token tantangan dan kode Authenticator 6 digit wajib diisi.' });
+      return;
+    }
+
+    const now = Date.now();
+    purgeExpiredMfaChallenges(now);
+
+    const challenge = mfaChallenges.get(challengeToken);
+    if (!challenge || challenge.expiresAt <= now) {
+      mfaChallenges.delete(challengeToken);
+      res.status(401).json({
+        error: 'Sesi verifikasi Authenticator sudah kedaluwarsa. Silakan ulangi login.',
+      });
+      return;
+    }
+
+    const user = db.operators.find((o) => o.id === challenge.userId);
+    if (!user || !user.aktif) {
+      mfaChallenges.delete(challengeToken);
+      res.status(403).json({ error: 'Akun operator tidak ditemukan atau telah dinonaktifkan.' });
+      return;
+    }
+
+    const rateKey = `totp:${req.ip || 'local'}:${user.id}`;
+    const rateAttempt = loginAttempts.get(rateKey);
+    if (rateAttempt && rateAttempt.resetAt > now && rateAttempt.count >= 12) {
+      res.status(429).json({
+        error: 'Terlalu banyak percobaan kode Authenticator gagal. Coba lagi beberapa menit lagi.',
+      });
+      return;
+    }
+
+    const secret = challenge.mode === 'enroll' ? challenge.pendingSecret : user.totpSecret;
+    if (!secret) {
+      mfaChallenges.delete(challengeToken);
+      res.status(400).json({ error: 'Konfigurasi Authenticator belum tersedia. Silakan ulangi login.' });
+      return;
+    }
+
+    const result = verifyTotpCode({
+      secret,
+      code,
+      timestampMs: now,
+      window: 1,
+      lastAcceptedCounter: challenge.mode === 'verify' ? user.totpLastStep : undefined,
+    });
+
+    if (!result.valid) {
+      challenge.attempts += 1;
+      const nextRateCount = rateAttempt && rateAttempt.resetAt > now ? rateAttempt.count + 1 : 1;
+      loginAttempts.set(rateKey, { count: nextRateCount, resetAt: now + 15 * 60 * 1000 });
+
+      if (challenge.attempts >= MAX_MFA_ATTEMPTS) {
+        mfaChallenges.delete(challengeToken);
+        res.status(429).json({
+          error: 'Terlalu banyak percobaan kode Authenticator yang salah. Silakan ulangi login.',
+        });
+        return;
+      }
+
+      if (result.replayed) {
+        res.status(401).json({
+          error: 'Kode Authenticator ini baru saja digunakan. Tunggu kode 6 digit berikutnya (30 detik).',
+        });
+        return;
+      }
+
+      res.status(401).json({
+        error: 'Kode Authenticator 6 digit tidak valid. Pastikan jam perangkat sesuai dan masukkan kode terbaru.',
+      });
+      return;
+    }
+
+    // Consume single-use MFA challenge and issue real session token
+    mfaChallenges.delete(challengeToken);
+    loginAttempts.delete(rateKey);
+
+    if (challenge.mode === 'enroll' && challenge.pendingSecret) {
+      user.totpSecret = challenge.pendingSecret;
+      user.totpEnabled = true;
+    }
+    user.totpLastStep = result.matchedCounter;
     user.lastLoginAt = new Date().toISOString();
     saveDb(db);
 
@@ -778,6 +974,7 @@ export async function startServer() {
     }
 
     const { hash, salt } = hashPassword(input.password);
+    const totpSecret = generateTotpSecret();
     const created: StoredOperator = {
       id: `op-${crypto.randomUUID().slice(0, 8)}`,
       username: input.username,
@@ -793,9 +990,10 @@ export async function startServer() {
       registered: true,
       registeredAt: nowIso,
       createdAt: nowIso,
-      lastLoginAt: nowIso,
       passwordHash: hash,
       passwordSalt: salt,
+      totpSecret,
+      totpEnabled: true,
     };
 
     db.operators.push(created);
@@ -803,7 +1001,7 @@ export async function startServer() {
     saveDb(db);
     loginAttempts.delete(rateKey);
 
-    // Sync the newly registered operator to Google Sheet database (merge-safe, non-blocking)
+    // Sync the newly registered operator to Google Sheet database (merge-safe, non-blocking; never sends TOTP secret)
     let sheetSynced = false;
     let sheetSyncWarning: string | undefined;
     if (resolvedWebAppUrl) {
@@ -831,12 +1029,14 @@ export async function startServer() {
       }
     }
 
-    const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, { userId: created.id, expiresAt: Date.now() + SESSION_TTL_MS });
+    const totpSetup = await buildTotpSetupPayload(totpSecret, created.username);
 
+    // Do NOT issue session token yet — operator must scan Authenticator barcode then log in with 6-digit TOTP
     res.status(201).json({
-      token,
+      ok: true,
+      requiresTotpScan: true,
       user: sanitizeUser(created),
+      totpSetup,
       sheetSynced,
       sheetSyncWarning,
     });
@@ -1504,6 +1704,32 @@ export async function startServer() {
         sheetSyncWarning = syncRes.warning;
       }
       res.json({ ok: true, sheetSynced, sheetSyncWarning });
+    }
+  );
+
+  app.post(
+    '/api/users/:id/reset-totp',
+    requireAuth,
+    requireAdmin,
+    (req: AuthedRequest, res) => {
+      const target = db.operators.find((o) => o.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Pengguna operator tidak ditemukan.' });
+        return;
+      }
+      target.totpSecret = undefined;
+      target.totpEnabled = false;
+      target.totpLastStep = undefined;
+      for (const [tok, sess] of sessions.entries()) {
+        if (sess.userId === target.id && tok !== req.sessionToken) {
+          sessions.delete(tok);
+        }
+      }
+      saveDb(db);
+      res.json({
+        ok: true,
+        message: `Authenticator untuk @${target.username} berhasil direset. Pengguna akan memindai barcode baru saat login berikutnya.`,
+      });
     }
   );
 

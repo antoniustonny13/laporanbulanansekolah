@@ -85,6 +85,7 @@ import {
   buildLoginSuccessPopupData,
   toggleSidebarForViewport,
 } from './utils/loginPopup';
+import { resolvePostLoginSection } from './utils/totpClient';
 
 function getCurrentPeriode(): string {
   const now = new Date();
@@ -346,7 +347,7 @@ export default function App() {
     setCurrentUser(user);
     setAuthNotice(null);
     setNeedsSetup(false);
-    setActiveSection(opts?.initialSection || 'dashboard');
+    setActiveSection(opts?.initialSection || resolvePostLoginSection(user.peran));
     setAdminJenjang(initialJenjang);
     setAdminSchoolId(initialSchoolId);
     setLoginPopup(

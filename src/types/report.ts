@@ -37,6 +37,7 @@ export interface OperatorAccount {
   namaSekolah?: string;
   jabatan: string;
   aktif: boolean;
+  totpEnabled?: boolean;
   registered?: boolean;
   registeredAt?: string;
   createdAt?: string;

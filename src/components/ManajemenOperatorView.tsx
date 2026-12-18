@@ -12,6 +12,7 @@ import {
   UploadCloud,
   DownloadCloud,
   RefreshCw,
+  QrCode,
 } from 'lucide-react';
 import {
   JENJANG_OPTIONS,
@@ -28,6 +29,7 @@ import {
   deleteOperator,
   pullOperatorsFromSheet,
   resetOperatorPassword,
+  resetOperatorTotp,
   syncOperatorsToSheet,
   updateOperator,
 } from '../services/apiClient';
@@ -94,6 +96,9 @@ export function ManajemenOperatorView({
 
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<OperatorAccount | null>(null);
+
+  // Reset Authenticator confirmation
+  const [resetTotpTarget, setResetTotpTarget] = useState<OperatorAccount | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -519,6 +524,13 @@ export function ManajemenOperatorView({
                           {op.registered === false ? 'Belum Registrasi' : 'Sudah Registrasi'}
                         </div>
                       )}
+                      <div
+                        className={`text-[10px] font-medium mt-0.5 ${
+                          op.totpEnabled ? 'text-[#0d7a6c]' : 'text-slate-400'
+                        }`}
+                      >
+                        {op.totpEnabled ? 'Authenticator Aktif' : 'Authenticator Belum Scan'}
+                      </div>
                     </td>
                     {canManage && (
                       <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -541,6 +553,14 @@ export function ManajemenOperatorView({
                             className="p-1.5 text-slate-500 hover:text-amber-700 rounded cursor-pointer"
                           >
                             <KeyRound className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Reset Authenticator (Scan Ulang QR)"
+                            onClick={() => setResetTotpTarget(op)}
+                            className="p-1.5 text-slate-500 hover:text-[#0d7a6c] rounded cursor-pointer"
+                          >
+                            <QrCode className="w-3.5 h-3.5" />
                           </button>
                           {!isSelf && (
                             <button
@@ -748,6 +768,36 @@ export function ManajemenOperatorView({
         isBusy={busy}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      {/* Reset Authenticator Confirmation */}
+      <ConfirmDialog
+        open={Boolean(resetTotpTarget)}
+        title="Reset Authenticator Pengguna?"
+        description={
+          resetTotpTarget
+            ? `Kode Authenticator untuk "${resetTotpTarget.nama}" (@${resetTotpTarget.username}) akan direset. Saat login berikutnya, pengguna diminta memindai barcode QR baru.`
+            : ''
+        }
+        confirmLabel="Reset Authenticator"
+        variant="primary"
+        isBusy={busy}
+        onConfirm={async () => {
+          if (!resetTotpTarget) return;
+          setBusy(true);
+          setError(null);
+          try {
+            const res = await resetOperatorTotp(resetTotpTarget.id);
+            setResetTotpTarget(null);
+            await onRefreshOperators();
+            notifySuccess(res.message || 'Authenticator pengguna berhasil direset.');
+          } catch (err: any) {
+            setError(err?.message || 'Gagal mereset Authenticator pengguna.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+        onCancel={() => setResetTotpTarget(null)}
       />
     </div>
   );

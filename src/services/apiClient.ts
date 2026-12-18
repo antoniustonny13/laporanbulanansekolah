@@ -60,6 +60,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   if (
     res.status === 401 &&
     url !== '/api/auth/login' &&
+    url !== '/api/auth/verify-totp' &&
     url !== '/api/auth/register' &&
     url !== '/api/auth/register-pull'
   ) {
@@ -98,6 +99,31 @@ export async function getAuthStatus(): Promise<AuthStatusResponse> {
   return apiFetch<AuthStatusResponse>('/api/auth/status');
 }
 
+export interface TotpSetupPayload {
+  secret: string;
+  formattedSecret: string;
+  otpauthUrl: string;
+  qrDataUrl: string;
+  accountName: string;
+  issuer: string;
+}
+
+export interface MfaUserPreview {
+  nama: string;
+  username: string;
+  peran: UserRole;
+  namaSekolah?: string;
+  jenjang?: JenjangSekolah;
+}
+
+export interface SetupAdminResponse {
+  ok: boolean;
+  requiresTotpScan: boolean;
+  user: OperatorAccount;
+  totpSetup: TotpSetupPayload;
+  token?: string;
+}
+
 export async function setupFirstAdmin(payload: {
   username: string;
   nama: string;
@@ -105,30 +131,58 @@ export async function setupFirstAdmin(payload: {
   password: string;
   npsn: string;
   namaSekolah: string;
-}): Promise<{ token: string; user: OperatorAccount }> {
-  const res = await apiFetch<{ token: string; user: OperatorAccount }>('/api/auth/setup', {
+}): Promise<SetupAdminResponse> {
+  const res = await apiFetch<SetupAdminResponse>('/api/auth/setup', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  setSessionToken(res.token);
+  if (res.token) {
+    setSessionToken(res.token);
+  }
   return res;
+}
+
+export interface LoginChallengeResponse {
+  requiresTotp?: boolean;
+  requiresTotpSetup?: boolean;
+  challengeToken?: string;
+  totpSetup?: TotpSetupPayload;
+  userPreview?: MfaUserPreview;
+  token?: string;
+  user?: OperatorAccount;
 }
 
 export async function loginOperator(
   identifier: string,
   password: string
-): Promise<{ token: string; user: OperatorAccount }> {
-  const res = await apiFetch<{ token: string; user: OperatorAccount }>('/api/auth/login', {
+): Promise<LoginChallengeResponse> {
+  const res = await apiFetch<LoginChallengeResponse>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ identifier, password }),
+  });
+  if (res.token) {
+    setSessionToken(res.token);
+  }
+  return res;
+}
+
+export async function verifyTotpLogin(
+  challengeToken: string,
+  code: string
+): Promise<{ token: string; user: OperatorAccount }> {
+  const res = await apiFetch<{ token: string; user: OperatorAccount }>('/api/auth/verify-totp', {
+    method: 'POST',
+    body: JSON.stringify({ challengeToken, code }),
   });
   setSessionToken(res.token);
   return res;
 }
 
 export interface SelfRegisterResponse {
-  token: string;
+  ok: boolean;
+  requiresTotpScan: boolean;
   user: OperatorAccount;
+  totpSetup: TotpSetupPayload;
   sheetSynced: boolean;
   sheetSyncWarning?: string;
 }
@@ -147,12 +201,10 @@ export async function registerOperator(payload: {
   jabatan: string;
   webAppUrl?: string;
 }): Promise<SelfRegisterResponse> {
-  const res = await apiFetch<SelfRegisterResponse>('/api/auth/register', {
+  return apiFetch<SelfRegisterResponse>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  setSessionToken(res.token);
-  return res;
 }
 
 export async function registerAndPullSchool(payload: {
@@ -234,6 +286,13 @@ export async function resetOperatorPassword(id: string, newPassword: string): Pr
     method: 'POST',
     body: JSON.stringify({ newPassword }),
   });
+}
+
+export async function resetOperatorTotp(id: string): Promise<{ ok: boolean; message: string }> {
+  return apiFetch<{ ok: boolean; message: string }>(
+    `/api/users/${encodeURIComponent(id)}/reset-totp`,
+    { method: 'POST' }
+  );
 }
 
 export async function deleteOperator(id: string): Promise<void> {
